@@ -7,14 +7,15 @@
 //! ```
 //!
 //! csdoc never runs code at build time. `tools/example-runner` compiles and runs the blocks once
-//! and stores what they printed in `data/example-outputs.jsonl`, keyed by a hash of the exact
+//! and stores what they printed in `data/example-outputs.jsonl` (not in git: the Pages workflow
+//! downloads the last deployed copy and publishes the new one), keyed by a hash of the exact
 //! code. If the generator or the upstream docs change a block, its hash changes and the block
 //! shows no output. It never shows output that is out of date.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 
-const RECORDED: &str = include_str!("../data/example-outputs.jsonl");
+const RECORDED_PATH: &str = "data/example-outputs.jsonl";
 
 /// FNV-1a, 64 bit, of a block of example code.
 pub fn code_hash(code: &str) -> String {
@@ -36,7 +37,9 @@ pub fn hash_bytes(bytes: &[u8]) -> String {
 fn table() -> &'static HashMap<String, String> {
     static TABLE: OnceLock<HashMap<String, String>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        RECORDED
+        // A missing file only means no example shows output yet.
+        std::fs::read_to_string(RECORDED_PATH)
+            .unwrap_or_default()
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter_map(|v| Some((v["h"].as_str()?.to_string(), v["o"].as_str()?.to_string())))

@@ -53,11 +53,24 @@ jobs:
       # Record what the generated examples print (see "Example output comments" in
       # CONTRIBUTING.md). Results are cached by block hash, so after the first (slow) build
       # only new or changed blocks run. If any step fails, the site is still built with the
-      # data/example-outputs.jsonl that is committed in the repository.
+      # data/example-outputs.jsonl from the last deployment (it is published with the site, not
+      # kept in git). If the recording step fails, the site is built with that copy.
       - name: Install .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      # Fetch the copy published by the previous deployment. The first run has none, so every
+      # example is recorded from scratch.
+      - name: Fetch published example outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/${{ github.repository }}/pages" --jq .html_url 2>/dev/null || true)
+          mkdir -p data
+          curl -fsSL "${url}example-outputs.jsonl" -o data/example-outputs.jsonl.new \
+            && mv data/example-outputs.jsonl.new data/example-outputs.jsonl \
+            || echo "no published copy yet"
 
       - name: Cache example results
         uses: actions/cache@v4
@@ -87,6 +100,7 @@ jobs:
           echo "$UPSTREAM_SHA" > site/api-docs-rev.txt
           touch site/.nojekyll
           cp LICENSE THIRD-PARTY-NOTICES.md site/
+          cp data/example-outputs.jsonl site/ || true
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

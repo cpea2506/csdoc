@@ -19,7 +19,7 @@ csdoc adds no hand-written prose. If a description or example is wrong, fix it u
 
 ## Example output comments
 
-Generated examples are whole programs in the style of Microsoft's snippets (using directives, a namespace, a named class and `Main`), each followed by what it printed (`// The example displays the following output:`). Their sample data is fixed, so every run prints the same thing. csdoc never runs code at build time; the output comes from `data/example-outputs.jsonl`, keyed by a hash of each block's exact code. An example whose code changed has a new hash and no recorded output, so it is left out of the site until the file is refreshed: csdoc never shows an example that was not run. To refresh it (needs the .NET SDK, about an hour):
+Generated examples are whole programs in the style of Microsoft's snippets (using directives, a namespace, a named class and `Main`), each followed by what it printed (`// The example displays the following output:`). Their sample data is fixed, so every run prints the same thing. csdoc never runs code at build time; the output comes from `data/example-outputs.jsonl` (not in git; see below), keyed by a hash of each block's exact code. An example whose code changed has a new hash and no recorded output, so it is left out of the site until the file is refreshed: csdoc never shows an example that was not run. To refresh it (needs the .NET SDK, about an hour):
 
 ```sh
 CSDOC_DUMP_EXAMPLES=target/blocks.jsonl cargo run --release
@@ -28,7 +28,7 @@ dotnet run --project tools/example-runner -c Release -- all target/blocks.jsonl 
 
 (PowerShell: `$env:CSDOC_DUMP_EXAMPLES = "target/blocks.jsonl"; cargo run --release`.) The runner works the same on macOS, Linux and Windows; `--resume` continues an interrupted run in the same `--work` folder.
 
-The Pages workflow does this on every deploy, so the live site is always current. Results are cached by block hash between runs, so after the first slow build (about 30 to 60 minutes) only new or changed blocks run. If that step fails, the site builds with the committed `data/example-outputs.jsonl`; refresh it locally and commit it when you want the repository copy to match.
+The Pages workflow does this on every deploy, so the live site is always current. Results are cached by block hash between runs, so after the first slow build (about 30 to 60 minutes) only new or changed blocks run. The result file is published with the site as `example-outputs.jsonl`, and the next deploy downloads it first, so it is never committed. If that step fails, the site builds with the last published copy. To see recorded output in a local build, download the file into `data/`: `curl -fsSL <site url>/example-outputs.jsonl -o data/example-outputs.jsonl`.
 
 The runner compiles each block, runs it twice on this machine (second pass in reverse order), and keeps only outputs that match, are non-empty and short, and contain no local names. Blocks that use processes, the network, the registry, native memory or machine-specific values are skipped.
 
