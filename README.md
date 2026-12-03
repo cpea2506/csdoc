@@ -10,7 +10,7 @@ csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dot
 
 - **rustdoc's frontend**: themes, settings and keyboard shortcuts, copied from your Rust toolchain at build time. csdoc's own search and namespace sidebar are written in Rust ([Leptos](https://leptos.dev)) and run in the browser as WebAssembly.
 - **Microsoft's content**: descriptions, remarks, parameters and examples come from the XML. csdoc adds no hand-written prose.
-- **An example for every item**: Microsoft's snippets when they exist, otherwise one generated from the signature (labeled as generated), with an edge case where the docs list exceptions.
+- **An example for every item**: Microsoft's snippets when they exist, otherwise one generated from the signature (labeled as generated).
 - **One framework at a time**: only APIs that ship in the chosen framework (default `net-10.0`).
 
 ## Quick start

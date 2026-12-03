@@ -13,7 +13,7 @@ use crate::highlight::KEYWORDS;
 use crate::kind::{MemberKind, TypeKind};
 use crate::model::{self, Model};
 use crate::sig;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -129,8 +129,6 @@ pub struct ExampleGenerator<'a> {
     used_namespaces: RefCell<BTreeSet<String>>,
     /// Generic parameters kept as type parameters (not substituted), for static abstract members.
     kept_type_parameters: RefCell<BTreeSet<String>>,
-    /// Whether instance receivers start with data (off for the empty-collection edge case).
-    seed: Cell<bool>,
 }
 
 fn is_generic_param(id: &str) -> bool {
@@ -387,18 +385,6 @@ fn has_unsupported_parameters(member: &EcmaMember) -> bool {
             .is_some_and(|return_type_name| return_type_name.contains('*'))
 }
 
-/// Methods that look for an item and report when it is missing.
-const SEARCH_METHODS: [&str; 8] = [
-    "IndexOf",
-    "LastIndexOf",
-    "Contains",
-    "ContainsKey",
-    "Remove",
-    "Find",
-    "FindIndex",
-    "Exists",
-];
-
 /// The C# operator for an `op_` name (`Addition` -> `+`), or "" if it is not a binary one.
 fn binary_operator(operator_name: &str) -> &'static str {
     match operator_name {
@@ -593,7 +579,6 @@ impl<'a> ExampleGenerator<'a> {
             ecma_type,
             used_namespaces: RefCell::new(BTreeSet::new()),
             kept_type_parameters: RefCell::new(BTreeSet::new()),
-            seed: Cell::new(true),
         }
     }
 
@@ -1226,8 +1211,7 @@ impl<'a> ExampleGenerator<'a> {
     /// A receiver that already holds data, so `Find`, `IndexOf`, `CopyTo`, `Pop`... have something
     /// to work on: `new List<int>([1, 2, 3])`, `new Dictionary<string, int> { { "a", 1 }, ... }`.
     fn seeded_new(&self, type_name: &str, builder: &mut Builder) -> Option<String> {
-        if !self.seed.get()
-            || self.ecma_type.signature.contains("abstract ")
+        if self.ecma_type.signature.contains("abstract ")
             || self.ecma_type.signature.contains("static ")
             || !matches!(self.ecma_type.kind, TypeKind::Class | TypeKind::Struct)
         {
@@ -1371,15 +1355,10 @@ impl<'a> ExampleGenerator<'a> {
         }
     }
 
-    fn member_builder(&self, member: &EcmaMember, edge: Option<&Edge>) -> Option<Builder> {
+    fn member_builder(&self, member: &EcmaMember) -> Option<Builder> {
         self.kept_type_parameters.borrow_mut().clear();
 
         if member.param_names.len() != member.param_types.len() {
-            return None;
-        }
-
-        // An explicit implementation uses the interface's parameter names, which differ from the docs.
-        if edge.is_some() && member.is_explicit_impl() {
             return None;
         }
 
@@ -1401,10 +1380,9 @@ impl<'a> ExampleGenerator<'a> {
             ));
         }
 
-        let site = self.call_site(member, edge, explicit, generic_self, &mut builder);
+        let site = self.call_site(member, explicit, generic_self, &mut builder);
 
-        // Declared before the call, so setup and call can be told apart (and, for an edge
-        // case, the receiver stays outside the `try` block).
+        // Declared before the call, so setup and call can be told apart.
         if site.has_plain_receiver() {
             self.receiver_name(&site, &mut builder);
         }
@@ -1423,12 +1401,6 @@ impl<'a> ExampleGenerator<'a> {
         // Out variables are the other half of every `Try...` result.
         for (name, full) in &site.out_variables {
             self.show(&mut builder, name, Some(full));
-        }
-
-        if let Some(edge_case) = edge
-            && let Some(catch) = &edge_case.catch
-        {
-            self.wrap_in_try_catch(&mut builder, call_start, edge_case, catch)?;
         }
 
         // Separate the setup from the call with a blank line.
@@ -1503,7 +1475,6 @@ impl<'a> ExampleGenerator<'a> {
     fn call_site<'m>(
         &self,
         member: &'m EcmaMember,
-        edge: Option<&Edge>,
         explicit: Option<(String, String)>,
         generic_self: Option<GenericSelf>,
         builder: &mut Builder,
@@ -1535,13 +1506,7 @@ impl<'a> ExampleGenerator<'a> {
                 continue;
             }
 
-            let mut argument = self.value(&csharp_type, Some(full), pname, builder);
-
-            if let Some(edge_case) = edge
-                && edge_case.param.as_deref() == Some(pname.as_str())
-            {
-                argument = Self::edge_value(edge_case.kind, &csharp_type).or(argument);
-            }
+            let argument = self.value(&csharp_type, Some(full), pname, builder);
 
             // Simple literals go straight into the call; operators keep variables so the
             // expression reads `left + right`, and `ref`/`this` need a variable.
@@ -1850,38 +1815,6 @@ impl<'a> ExampleGenerator<'a> {
 
     /// Wrap the lines written since `call_start` in `try { ... } catch (Exception ex) { ... }`,
     /// printing what the documented exception says.
-    fn wrap_in_try_catch(
-        &self,
-        builder: &mut Builder,
-        call_start: usize,
-        edge_case: &Edge,
-        catch: &str,
-    ) -> Option<()> {
-        let body = builder.lines.split_off(call_start);
-
-        if body.is_empty() {
-            return None;
-        }
-
-        let inner = body
-            .join("\n")
-            .lines()
-            .map(|line| format!("    {line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let print = if edge_case.kind == EdgeKind::Null {
-            "ex.ParamName"
-        } else {
-            "ex.Message"
-        };
-        builder.lines.push(format!(
-            "try\n{{\n{inner}\n}}\ncatch ({} ex)\n{{\n    Console.WriteLine({print});\n}}",
-            self.to_csharp_type(catch, "")
-        ));
-
-        Some(())
-    }
-
     /// Whether `Console.WriteLine` of a value of this type says something useful.
     fn printable(&self, csharp_type: &str, full: &str) -> bool {
         matches!(
@@ -2022,293 +1955,9 @@ impl<'a> ExampleGenerator<'a> {
             };
         }
 
-        let builder = self.member_builder(member, None)?;
+        let builder = self.member_builder(member)?;
 
         Some(self.done(builder))
-    }
-
-    /// The value that triggers an edge case for a parameter of C# type `csharp_type`.
-    fn edge_value(kind: EdgeKind, csharp_type: &str) -> Option<String> {
-        let int = matches!(csharp_type, "int" | "long" | "short" | "sbyte");
-        Some(match kind {
-            EdgeKind::Null => format!("({csharp_type})null"),
-            EdgeKind::Negative if int => "-1".into(),
-            EdgeKind::Missing if csharp_type == "string" => r#""missing""#.into(),
-            EdgeKind::Missing if int => "99".into(),
-            EdgeKind::BadFormat if csharp_type == "string" => r#""not a number""#.into(),
-            EdgeKind::MissingFile if csharp_type == "string" => r#""missing.txt""#.into(),
-            EdgeKind::Empty
-                if csharp_type.ends_with("[]")
-                    || csharp_type.starts_with("IEnumerable<")
-                    || csharp_type.starts_with("List<") =>
-            {
-                "[]".into()
-            }
-            EdgeKind::NotFound => match generic_args(csharp_type) {
-                ("Predicate" | "Func", type_arguments)
-                    if type_arguments.len() == 1 || csharp_type.starts_with("Predicate") =>
-                {
-                    Self::predicate(&type_arguments[0], true)
-                }
-                _ if csharp_type == "int" => "99".into(),
-                _ if csharp_type == "string" => r#""z""#.into(),
-                _ => return None,
-            },
-            _ => return None,
-        })
-    }
-
-    /// Whether `null` is a sensible argument for a parameter of this type.
-    fn ref_like(&self, csharp_type: &str, full: &str) -> bool {
-        if csharp_type == "string" || csharp_type == "object" || csharp_type.ends_with("[]") {
-            return true;
-        }
-
-        let (base, args) = generic_args(csharp_type);
-
-        if !args.is_empty() {
-            return matches!(
-                base,
-                "IEnumerable"
-                    | "IList"
-                    | "ICollection"
-                    | "List"
-                    | "Dictionary"
-                    | "IDictionary"
-                    | "Func"
-                    | "Action"
-                    | "Predicate"
-                    | "Comparison"
-                    | "IComparer"
-                    | "IEqualityComparer"
-            );
-        }
-
-        matches!(
-            self.kind_of(full),
-            Some(TypeKind::Class | TypeKind::Delegate | TypeKind::Interface)
-        )
-    }
-
-    /// Edge cases the documentation itself promises: each exception the member lists, plus the
-    /// failing branch of `Try...` methods and the "nothing found" result of searches.
-    fn edge_plans(&self, member: &EcmaMember) -> Vec<Edge> {
-        let mut plan = EdgePlan::default();
-
-        self.add_documented_exception_edges(member, &mut plan);
-        Self::add_try_method_edge(member, &mut plan);
-        self.add_search_edge(member, &mut plan);
-
-        plan.edges.truncate(2);
-
-        plan.edges
-    }
-
-    /// The C# type of the parameter called `name`, with its full ECMA type name.
-    fn parameter_csharp_type<'m>(
-        &self,
-        member: &'m EcmaMember,
-        name: &str,
-    ) -> Option<(String, &'m String)> {
-        let parameter_index = member
-            .param_names
-            .iter()
-            .position(|parameter_name| parameter_name == name)?;
-
-        Some((
-            self.to_csharp_type(&member.param_types[parameter_index], &member.signature),
-            &member.param_types[parameter_index],
-        ))
-    }
-
-    /// One edge case per exception that the member's docs list and that we can trigger.
-    fn add_documented_exception_edges(&self, member: &EcmaMember, plan: &mut EdgePlan) {
-        let mods = param_modifiers(&member.signature, member.param_types.len());
-
-        for (exception_type, refs, text) in doc_exceptions(&member.docs) {
-            let short = exception_type
-                .rsplit('.')
-                .next()
-                .unwrap_or(&exception_type)
-                .to_string();
-            let param = refs
-                .iter()
-                .find(|reference| member.param_names.contains(reference))
-                .cloned();
-            let when = |what: &str, parameter_name: &str| {
-                format!(
-                    "When <code>{parameter_name}</code> {what}, <code>{short}</code> is thrown:"
-                )
-            };
-
-            match (exception_type.as_str(), param) {
-                ("System.ArgumentNullException", Some(parameter_name)) => {
-                    if let Some((csharp_type, full)) =
-                        self.parameter_csharp_type(member, &parameter_name)
-                        && self.ref_like(&csharp_type, full)
-                    {
-                        let caption = when("is <code>null</code>", &parameter_name);
-                        plan.add(
-                            EdgeKind::Null,
-                            Some(&parameter_name),
-                            Some(&exception_type),
-                            caption,
-                        );
-                    }
-                }
-                ("System.ArgumentOutOfRangeException", Some(parameter_name)) => {
-                    if let Some((csharp_type, _)) =
-                        self.parameter_csharp_type(member, &parameter_name)
-                        && matches!(csharp_type.as_str(), "int" | "long" | "short")
-                    {
-                        let caption = when("is negative", &parameter_name);
-                        plan.add(
-                            EdgeKind::Negative,
-                            Some(&parameter_name),
-                            Some(&exception_type),
-                            caption,
-                        );
-                    }
-                }
-                ("System.Collections.Generic.KeyNotFoundException", Some(parameter_name)) => {
-                    let caption = when("is not in the collection", &parameter_name);
-                    plan.add(
-                        EdgeKind::Missing,
-                        Some(&parameter_name),
-                        Some(&exception_type),
-                        caption,
-                    );
-                }
-                ("System.FormatException", Some(parameter_name))
-                    if member.name.starts_with("Parse") =>
-                {
-                    let caption = when("is not valid text", &parameter_name);
-                    plan.add(
-                        EdgeKind::BadFormat,
-                        Some(&parameter_name),
-                        Some(&exception_type),
-                        caption,
-                    );
-                }
-                (
-                    "System.IO.FileNotFoundException" | "System.IO.DirectoryNotFoundException",
-                    Some(parameter_name),
-                ) if exception_type.ends_with("FileNotFoundException") => {
-                    let caption = when("names a file that does not exist", &parameter_name);
-                    plan.add(
-                        EdgeKind::MissingFile,
-                        Some(&parameter_name),
-                        Some(&exception_type),
-                        caption,
-                    );
-                }
-                ("System.InvalidOperationException", _) if text.contains("empty") => {
-                    let recv = self.own_csharp_type();
-                    let caption = "On an empty collection, <code>System.InvalidOperationException</code> is thrown:"
-                        .to_string();
-
-                    if mods.first() == Some(&"this") {
-                        let first = member.param_names[0].clone();
-                        plan.add(
-                            EdgeKind::Empty,
-                            Some(&first),
-                            Some(&exception_type),
-                            caption,
-                        );
-                    } else if is_joinable_collection(&recv) && !member.signature.contains("static ")
-                    {
-                        plan.add(EdgeKind::Empty, None, Some(&exception_type), caption);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// `Try...` methods fail by returning `false`: show that with a bad key or text.
-    fn add_try_method_edge(member: &EcmaMember, plan: &mut EdgePlan) {
-        let mods = param_modifiers(&member.signature, member.param_types.len());
-        let base = base_name(&member.name);
-
-        if base.starts_with("Try") && mods.contains(&"out") {
-            let key = member.param_names.iter().zip(&member.param_types).find(
-                |(parameter_name, parameter_type)| {
-                    let parameter_name = parameter_name.to_lowercase();
-                    (parameter_type.ends_with("String") || parameter_type.ends_with("Int32"))
-                        && !["provider", "style", "format", "culture"]
-                            .iter()
-                            .any(|hint| parameter_name.contains(hint))
-                },
-            );
-
-            if let Some((parameter_name, parameter_type)) = key {
-                let kind = if base.starts_with("TryParse") && parameter_type.ends_with("String") {
-                    EdgeKind::BadFormat
-                } else {
-                    EdgeKind::Missing
-                };
-                plan.add(
-                    kind,
-                    Some(parameter_name),
-                    None,
-                    "When it fails, it returns <code>false</code> and the out value is the default:"
-                        .into(),
-                );
-            }
-        }
-    }
-
-    /// Search methods (`IndexOf`, `Contains`, ...) answer "not found" for a missing item.
-    fn add_search_edge(&self, member: &EcmaMember, plan: &mut EdgePlan) {
-        let base = base_name(&member.name);
-
-        if SEARCH_METHODS.contains(&base)
-            && !member.signature.contains("static ")
-            && is_joinable_collection(&self.own_csharp_type())
-        {
-            let target =
-                member
-                    .param_names
-                    .iter()
-                    .zip(&member.param_types)
-                    .find(|(_, parameter_type)| {
-                        let csharp_type = self.to_csharp_type(parameter_type, &member.signature);
-                        Self::edge_value(EdgeKind::NotFound, &csharp_type).is_some()
-                    });
-
-            if let Some((parameter_name, _)) = target {
-                plan.add(
-                    EdgeKind::NotFound,
-                    Some(parameter_name),
-                    None,
-                    "When nothing matches, the not-found result comes back:".into(),
-                );
-            }
-        }
-    }
-
-    /// Edge-case examples for a member: (caption, code).
-    pub fn member_edge_examples(&self, member: &EcmaMember) -> Vec<(String, String)> {
-        let mut output = Vec::new();
-
-        if self.attribute_short_name().is_some() {
-            // Bad attribute arguments fail at compile time, not with an exception you can catch.
-            return output;
-        }
-
-        for edge_case in self.edge_plans(member) {
-            self.used_namespaces.borrow_mut().clear();
-            self.seed
-                .set(!(edge_case.kind == EdgeKind::Empty && edge_case.param.is_none()));
-            let builder = self.member_builder(member, Some(&edge_case));
-            self.seed.set(true);
-
-            if let Some(builder) = builder {
-                output.push((edge_case.caption.clone(), self.done(builder)));
-            }
-        }
-
-        output
     }
 
     /// Pick the simplest public member of a kind, preferring non-generic, non-obsolete ones.
@@ -2627,7 +2276,7 @@ impl<'a> ExampleGenerator<'a> {
             && !self.ecma_type.signature.contains("abstract ")
             && self.ecma_type.kind != TypeKind::Interface
             && let Some(ctor) = self.simplest(MemberKind::Constructor, None)
-            && let Some(mut builder) = self.member_builder(ctor, None)
+            && let Some(mut builder) = self.member_builder(ctor)
         {
             let variable = camel(simple);
 
@@ -2650,16 +2299,10 @@ impl<'a> ExampleGenerator<'a> {
         // Static classes, interfaces and abstract types: show the simplest method, or else a property.
         let member = self
             .simplest(MemberKind::Method, None)
-            .and_then(|member| {
-                self.member_builder(member, None)
-                    .map(|builder| (member, builder))
-            })
+            .and_then(|member| self.member_builder(member).map(|builder| (member, builder)))
             .or_else(|| {
                 self.simplest(MemberKind::Property, None)
-                    .and_then(|member| {
-                        self.member_builder(member, None)
-                            .map(|builder| (member, builder))
-                    })
+                    .and_then(|member| self.member_builder(member).map(|builder| (member, builder)))
             });
 
         member.map(|(_, builder)| self.done(builder))
@@ -2799,55 +2442,6 @@ fn has_by_reference_parameter(pieces: &[String]) -> bool {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum EdgeKind {
-    Null,
-    Negative,
-    Missing,
-    BadFormat,
-    MissingFile,
-    Empty,
-    NotFound,
-}
-
-/// The edge cases found for one member. An edge case with the same exception and kind as an
-/// earlier one is not added again.
-#[derive(Default)]
-struct EdgePlan {
-    edges: Vec<Edge>,
-}
-
-impl EdgePlan {
-    fn add(&mut self, kind: EdgeKind, param: Option<&str>, catch: Option<&str>, caption: String) {
-        let catch = catch.map(str::to_string);
-
-        if self
-            .edges
-            .iter()
-            .any(|existing| existing.catch == catch && existing.kind == kind)
-        {
-            return;
-        }
-
-        self.edges.push(Edge {
-            kind,
-            param: param.map(str::to_string),
-            catch,
-            caption,
-        });
-    }
-}
-
-/// One edge case of a member: which parameter gets the unusual value and what is caught.
-struct Edge {
-    kind: EdgeKind,
-    param: Option<String>,
-    /// Full name of the documented exception; `None` when the case just returns a result.
-    catch: Option<String>,
-    /// HTML sentence shown above the code.
-    caption: String,
-}
-
 /// Collections whose items `string.Join` can list.
 fn is_joinable_collection(csharp_type: &str) -> bool {
     if let Some(elem) = csharp_type.strip_suffix("[]") {
@@ -2929,42 +2523,6 @@ fn is_mutator(name: &str) -> bool {
     .any(|prefix| name.starts_with(prefix))
 }
 
-/// `<exception cref="T:…">…</exception>` entries of a member's docs: (type, `paramref` names, lowercase text).
-fn doc_exceptions(docs: &str) -> Vec<(String, Vec<String>, String)> {
-    let mut output = Vec::new();
-    let mut rest = docs;
-
-    while let Some(start) = rest.find("<exception ") {
-        rest = &rest[start + 11..];
-        let end = rest.find("</exception>").unwrap_or(rest.len());
-        let (segment, after) = rest.split_at(end);
-        rest = after;
-
-        let Some(cref_start) = segment.find("cref=\"") else {
-            continue;
-        };
-        let exception_type = segment[cref_start + 6..].split('"').next().unwrap_or("");
-        let exception_type = exception_type
-            .strip_prefix("T:")
-            .unwrap_or(exception_type)
-            .to_string();
-        let mut refs = Vec::new();
-        let mut cursor = segment;
-
-        while let Some(name_start) = cursor.find("<paramref name=\"") {
-            cursor = &cursor[name_start + 16..];
-
-            if let Some(name) = cursor.split('"').next() {
-                refs.push(name.to_string());
-            }
-        }
-
-        output.push((exception_type, refs, segment.to_lowercase()));
-    }
-
-    output
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3038,16 +2596,6 @@ mod tests {
         assert!(is_mutator("RemoveAt") && is_mutator("CopyTo"));
         assert!(!is_mutator("IndexOf"));
         assert!(is_mutator("Sort"));
-    }
-
-    #[test]
-    fn reads_exceptions_and_their_parameters_from_docs() {
-        let docs = r#"<Docs><exception cref="T:System.ArgumentNullException"><paramref name="match" /> is <see langword="null" />.</exception><exception cref="T:System.InvalidOperationException">The stack is empty.</exception></Docs>"#;
-        let ex = doc_exceptions(docs);
-        assert_eq!(ex.len(), 2);
-        assert_eq!(ex[0].0, "System.ArgumentNullException");
-        assert_eq!(ex[0].1, vec!["match"]);
-        assert!(ex[1].2.contains("empty"));
     }
 
     #[test]
@@ -3140,10 +2688,6 @@ mod tests {
         assert_eq!(
             generator.member_example(&ecma_type.members[0]).unwrap(),
             code
-        );
-        assert_eq!(
-            generator.member_edge_examples(&ecma_type.members[0]),
-            Vec::new()
         );
     }
 }
