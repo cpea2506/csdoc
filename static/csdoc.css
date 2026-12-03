@@ -12,8 +12,8 @@
   border-left: 3px solid var(--border-color);
 }
 
-/* Attribution footer. */
-.csdoc-footer {
+/* Attribution footer. The `p` keeps this ahead of rustdoc's `p:last-child { margin: 0 }`. */
+p.csdoc-footer {
   margin-top: 48px;
   font-family: "Fira Sans", Arial, NanumBarunGothic, sans-serif;
   font-size: 0.8125rem;
