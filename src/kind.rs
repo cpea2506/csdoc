@@ -51,7 +51,7 @@ impl TypeKind {
             match base {
                 Some("System.Enum") => TypeKind::Enum,
                 Some("System.ValueType") => TypeKind::Struct,
-                Some("System.MulticastDelegate") | Some("System.Delegate") => TypeKind::Delegate,
+                Some("System.MulticastDelegate" | "System.Delegate") => TypeKind::Delegate,
                 _ => TypeKind::Class,
             }
         }

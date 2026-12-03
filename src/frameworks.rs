@@ -9,7 +9,7 @@ use std::path::Path;
 pub struct FrameworkType {
     /// Type DocId without the `T:` prefix, e.g. `System.Collections.Generic.List`1`.
     pub id: String,
-    /// Member DocIds with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
+    /// Member `DocIds` with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
     pub members: HashSet<String>,
 }
 
@@ -62,7 +62,7 @@ impl Framework {
     }
 }
 
-/// Relative path of the ECMA XML file for a type, given its namespace and DocId.
+/// Relative path of the ECMA XML file for a type, given its namespace and `DocId`.
 /// `System.Collections.Generic` + `System.Collections.Generic.Dictionary`2.KeyCollection`
 /// -> `System.Collections.Generic/Dictionary`2+KeyCollection.xml`
 pub fn type_file(namespace: &str, type_id: &str) -> String {

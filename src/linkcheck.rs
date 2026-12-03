@@ -25,12 +25,12 @@ fn is_local(href: &str) -> bool {
         || href.starts_with("//"))
 }
 
-pub fn check(out: &Path) -> Report {
-    let files: Vec<PathBuf> = walkdir::WalkDir::new(out)
+pub fn check(output_dir: &Path) -> Report {
+    let files: Vec<PathBuf> = walkdir::WalkDir::new(output_dir)
         .into_iter()
         .filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
-        .map(|e| e.into_path())
+        .map(walkdir::DirEntry::into_path)
         .collect();
     let results: Vec<(usize, Vec<(PathBuf, String)>)> = files
         .par_iter()
@@ -38,7 +38,7 @@ pub fn check(out: &Path) -> Report {
             let Ok(html) = std::fs::read_to_string(file) else {
                 return (0, Vec::new());
             };
-            let dir = file.parent().unwrap_or(out);
+            let dir = file.parent().unwrap_or(output_dir);
             let mut n = 0;
             let mut broken = Vec::new();
             for href in hrefs(&html).filter(|h| is_local(h)) {

@@ -33,7 +33,7 @@ pub struct EcmaType {
 
 #[derive(Debug, Clone)]
 pub struct EcmaMember {
-    /// DocId with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
+    /// `DocId` with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
     pub docid: String,
     pub name: String,
     pub kind: MemberKind,
@@ -112,8 +112,7 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String
                 let msg = name
                     .split_once('"')
                     .and_then(|(_, rest)| rest.split_once('"'))
-                    .map(|(m, _)| m.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|(m, _)| m.to_string());
                 obsolete = Some(msg);
             } else if name.starts_with("[System.Diagnostics.CodeAnalysis.Experimental") {
                 experimental = true;
@@ -126,12 +125,10 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String
 }
 
 fn docs_source(text: &str, node: Node) -> String {
-    child(node, "Docs")
-        .map(|d| text[d.range()].to_string())
-        .unwrap_or_default()
+    child(node, "Docs").map_or_default(|d| text[d.range()].to_string())
 }
 
-/// Parse a type file. `members` is the set of member DocIds that exist in the framework;
+/// Parse a type file. `members` is the set of member `DocIds` that exist in the framework;
 /// members not in it are dropped.
 pub fn parse_type(
     text: &str,
@@ -149,9 +146,10 @@ pub fn parse_type(
     .context("parsing type XML")?;
     let root = doc.root_element();
     let name = root.attribute("Name").unwrap_or_default().to_string();
-    let docid = signature(root, "TypeSignature", "DocId", moniker)
-        .map(|d| d.trim_start_matches("T:").to_string())
-        .unwrap_or_else(|| root.attribute("FullName").unwrap_or_default().to_string());
+    let docid = signature(root, "TypeSignature", "DocId", moniker).map_or_else(
+        || root.attribute("FullName").unwrap_or_default().to_string(),
+        |d| d.trim_start_matches("T:").to_string(),
+    );
     let signature_cs = signature(root, "TypeSignature", "C#", moniker).unwrap_or_default();
     let base = child(root, "Base").and_then(|b| text_of(child(b, "BaseTypeName")));
     let kind = TypeKind::from_signature(&signature_cs, base.as_deref());
@@ -160,26 +158,22 @@ pub fn parse_type(
         .filter(|n| n.has_tag_name("AssemblyInfo"))
         .filter_map(|n| text_of(child(n, "AssemblyName")))
         .find(|a| a != "mscorlib" && a != "netstandard");
-    let interfaces = child(root, "Interfaces")
-        .map(|ifs| {
-            let names = |filter: bool| -> Vec<String> {
-                let mut v: Vec<String> = ifs
-                    .children()
-                    .filter(|n| {
-                        n.has_tag_name("Interface") && (!filter || in_framework(*n, moniker))
-                    })
-                    .filter_map(|n| text_of(child(n, "InterfaceName")))
-                    .collect();
-                v.sort();
-                v.dedup();
-                v
-            };
-            // Some files tag every <Interface> with a single older moniker only;
-            // in that case the moniker filter would drop them all, so keep them.
-            let v = names(true);
-            if v.is_empty() { names(false) } else { v }
-        })
-        .unwrap_or_default();
+    let interfaces = child(root, "Interfaces").map_or_default(|ifs| {
+        let names = |filter: bool| -> Vec<String> {
+            let mut v: Vec<String> = ifs
+                .children()
+                .filter(|n| n.has_tag_name("Interface") && (!filter || in_framework(*n, moniker)))
+                .filter_map(|n| text_of(child(n, "InterfaceName")))
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        // Some files tag every <Interface> with a single older moniker only;
+        // in that case the moniker filter would drop them all, so keep them.
+        let v = names(true);
+        if v.is_empty() { names(false) } else { v }
+    });
     let (obsolete, experimental, attribute_usage) = attributes(root, moniker);
 
     let mut out_members = Vec::new();
@@ -204,42 +198,36 @@ pub fn parse_type(
                 })
                 .filter(|t| t != "System.Void");
             // Parameter count from the DocId, e.g. `M:T.M(System.Int32,System.String)` -> 2.
-            let expected = mdocid
-                .split_once('(')
-                .map(|(_, rest)| {
-                    let inner = rest.trim_end_matches(|c| c != ')').trim_end_matches(')');
-                    let mut depth = 0;
-                    1 + inner
-                        .chars()
-                        .filter(|c| {
-                            match c {
-                                '{' | '[' | '(' => depth += 1,
-                                '}' | ']' | ')' => depth -= 1,
-                                ',' if depth == 0 => return true,
-                                _ => {}
-                            }
-                            false
-                        })
-                        .count()
-                })
-                .unwrap_or(0);
-            let collect_params = |filter: bool| -> Vec<(String, String)> {
-                child(m, "Parameters")
-                    .map(|ps| {
-                        ps.children()
-                            .filter(|n| {
-                                n.has_tag_name("Parameter")
-                                    && (!filter || in_framework(*n, moniker))
-                            })
-                            .filter_map(|n| {
-                                Some((
-                                    n.attribute("Name")?.to_string(),
-                                    n.attribute("Type")?.to_string(),
-                                ))
-                            })
-                            .collect()
+            let expected = mdocid.split_once('(').map_or(0, |(_, rest)| {
+                let inner = rest.trim_end_matches(|ch| ch != ')').trim_end_matches(')');
+                let mut depth = 0;
+                1 + inner
+                    .chars()
+                    .filter(|ch| {
+                        match ch {
+                            '{' | '[' | '(' => depth += 1,
+                            '}' | ']' | ')' => depth -= 1,
+                            ',' if depth == 0 => return true,
+                            _ => {}
+                        }
+                        false
                     })
-                    .unwrap_or_default()
+                    .count()
+            });
+            let collect_params = |filter: bool| -> Vec<(String, String)> {
+                child(m, "Parameters").map_or_default(|ps| {
+                    ps.children()
+                        .filter(|n| {
+                            n.has_tag_name("Parameter") && (!filter || in_framework(*n, moniker))
+                        })
+                        .filter_map(|n| {
+                            Some((
+                                n.attribute("Name")?.to_string(),
+                                n.attribute("Type")?.to_string(),
+                            ))
+                        })
+                        .collect()
+                })
             };
             let mut params = collect_params(true);
             if params.len() != expected {

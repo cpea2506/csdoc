@@ -25,12 +25,14 @@ pub fn locate() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CSDOC_RUSTDOC_STATIC") {
         return Ok(PathBuf::from(dir));
     }
-    let out = Command::new("rustc")
+    let output_dir = Command::new("rustc")
         .arg("--print")
         .arg("sysroot")
         .output()
         .context("running `rustc --print sysroot`")?;
-    let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let sysroot = String::from_utf8_lossy(&output_dir.stdout)
+        .trim()
+        .to_string();
     let dir = Path::new(&sysroot)
         .join("share")
         .join("doc")
@@ -53,7 +55,9 @@ fn find(names: &[String], prefix: &str, ext: &str) -> Result<String> {
         .find(|n| {
             n.strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(ext))
-                .is_some_and(|hash| !hash.is_empty() && hash.chars().all(|c| c.is_ascii_hexdigit()))
+                .is_some_and(|hash| {
+                    !hash.is_empty() && hash.chars().all(|ch| ch.is_ascii_hexdigit())
+                })
         })
         .cloned()
         .with_context(|| format!("rustdoc asset `{prefix}*{ext}` not found"))
@@ -63,20 +67,19 @@ impl Assets {
     pub fn load() -> Result<Assets> {
         let dir = locate()?;
         let names: Vec<String> = std::fs::read_dir(&dir)?
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         let rustdoc_version = Command::new("rustdoc")
             .arg("--version")
             .output()
             .ok()
-            .map(|o| {
+            .map_or_default(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .trim()
                     .trim_start_matches("rustdoc ")
                     .to_string()
-            })
-            .unwrap_or_default();
+            });
         Ok(Assets {
             normalize_css: find(&names, "normalize-", ".css")?,
             rustdoc_css: find(&names, "rustdoc-", ".css")?,
@@ -92,8 +95,8 @@ impl Assets {
     /// Copy every rustdoc static file (fonts included) into `out/static.files`.
     /// rustdoc's own search (`search-*.js`, `stringdex-*.js`) is skipped: csdoc ships
     /// a search script that reads its own index.
-    pub fn copy_to(&self, out: &Path) -> Result<usize> {
-        let dest = out.join("static.files");
+    pub fn copy_to(&self, output_dir: &Path) -> Result<usize> {
+        let dest = output_dir.join("static.files");
         std::fs::create_dir_all(&dest)?;
         let mut n = 0;
         for entry in std::fs::read_dir(&self.dir)? {
@@ -126,7 +129,7 @@ mod tests {
             "main-1814ead3.js",
         ]
         .iter()
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .collect();
         assert_eq!(
             find(&names, "rustdoc-", ".css").unwrap(),

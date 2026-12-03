@@ -34,7 +34,7 @@ pub struct TypeEntry {
     /// Path relative to the `xml/` folder.
     pub xml_rel: String,
     pub members: Vec<MemberEntry>,
-    /// Member DocIds that exist in the framework (re-used when rendering).
+    /// Member `DocIds` that exist in the framework (re-used when rendering).
     pub member_ids: HashSet<String>,
 }
 
@@ -131,8 +131,8 @@ pub fn simple_name(name: &str) -> &str {
         // nested generic: `Dictionary<TKey,TValue>.KeyCollection` -> keep the last dotted part outside <>
         let mut depth = 0;
         let mut start = 0;
-        for (i, c) in name.char_indices() {
-            match c {
+        for (i, ch) in name.char_indices() {
+            match ch {
                 '<' => depth += 1,
                 '>' => depth -= 1,
                 '.' if depth == 0 => start = i + 1,
@@ -153,11 +153,11 @@ pub fn group_key(docid: &str) -> &str {
     s.split('~').next().unwrap_or(s)
 }
 
-pub fn strip_docid_prefix(s: &str) -> &str {
-    if s.len() > 2 && s.as_bytes()[1] == b':' {
-        &s[2..]
+pub fn strip_docid_prefix(text: &str) -> &str {
+    if text.len() > 2 && text.as_bytes()[1] == b':' {
+        &text[2..]
     } else {
-        s
+        text
     }
 }
 
@@ -177,8 +177,8 @@ fn member_class(kind: MemberKind) -> &'static str {
 }
 
 impl Model {
-    pub fn build(xml_root: &Path, fw: &Framework, ns_filter: Option<&str>) -> Result<Model> {
-        let jobs: Vec<(&String, &frameworks::FrameworkType)> = fw
+    pub fn build(xml_root: &Path, framework: &Framework, ns_filter: Option<&str>) -> Result<Model> {
+        let jobs: Vec<(&String, &frameworks::FrameworkType)> = framework
             .namespaces
             .iter()
             .filter(|(ns, _)| ns_filter.is_none_or(|f| glob_match(f, ns)))
@@ -187,11 +187,11 @@ impl Model {
 
         let parsed: Vec<Option<(EcmaType, String, HashSet<String>)>> = jobs
             .par_iter()
-            .map(|(ns, ft)| {
-                let rel = frameworks::type_file(ns, &ft.id);
+            .map(|(ns, framework_type)| {
+                let rel = frameworks::type_file(ns, &framework_type.id);
                 let text = std::fs::read_to_string(xml_root.join(&rel)).ok()?;
-                match ecma::parse_type(&text, &fw.moniker, ns, &ft.members) {
-                    Ok(t) => Some((t, rel, ft.members.clone())),
+                match ecma::parse_type(&text, &framework.moniker, ns, &framework_type.members) {
+                    Ok(t) => Some((t, rel, framework_type.members.clone())),
                     Err(e) => {
                         eprintln!("warning: {rel}: {e:#}");
                         None
@@ -206,7 +206,7 @@ impl Model {
         let mut links = HashMap::new();
         let mut by_docid = HashMap::new();
 
-        for (ns, _) in fw
+        for (ns, _) in framework
             .namespaces
             .iter()
             .filter(|(ns, _)| ns_filter.is_none_or(|f| glob_match(f, ns)))
@@ -326,7 +326,7 @@ impl Model {
         }
 
         Ok(Model {
-            moniker: fw.moniker.clone(),
+            moniker: framework.moniker.clone(),
             xml_root: xml_root.to_path_buf(),
             types,
             namespaces,
@@ -360,23 +360,23 @@ pub fn normalize_xref(s: &str) -> String {
     let s = s.split('?').next().unwrap_or(s).trim();
     let s = strip_docid_prefix(s);
     let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3])
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Some(v) = std::str::from_utf8(&bytes[index + 1..index + 3])
                 .ok()
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
         {
-            out.push(v);
-            i += 3;
+            output.push(v);
+            index += 3;
             continue;
         }
-        out.push(bytes[i]);
-        i += 1;
+        output.push(bytes[index]);
+        index += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 /// learn.microsoft.com URL for a uid we could not resolve locally.
@@ -393,10 +393,10 @@ pub fn learn_url(uid: &str) -> String {
 }
 
 /// Very small glob: only a trailing `*` is supported (`System.Collections*`).
-pub fn glob_match(pattern: &str, s: &str) -> bool {
+pub fn glob_match(pattern: &str, text: &str) -> bool {
     match pattern.strip_suffix('*') {
-        Some(prefix) => s.starts_with(prefix),
-        None => pattern == s,
+        Some(prefix) => text.starts_with(prefix),
+        None => pattern == text,
     }
 }
 

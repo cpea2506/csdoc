@@ -2,18 +2,18 @@
 //! Identifiers can be turned into links through a callback (used to link
 //! type names inside declarations, like rustdoc does).
 
-pub fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
+pub fn escape(text: &str) -> String {
+    let mut output = String::with_capacity(text.len() + 8);
+    for ch in text.chars() {
+        match ch {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '"' => output.push_str("&quot;"),
+            _ => output.push(ch),
         }
     }
-    out
+    output
 }
 
 pub const KEYWORDS: &[&str] = &[
@@ -149,32 +149,32 @@ fn is_keyword(w: &str) -> bool {
 /// Highlight C# code. `link(word)` may return `(href, css_class)` for identifiers and keywords.
 pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>) -> String {
     let chars: Vec<char> = code.chars().collect();
-    let mut out = String::with_capacity(code.len() * 2);
+    let mut output = String::with_capacity(code.len() * 2);
     let mut i = 0;
     let n = chars.len();
-    let span = |out: &mut String, class: &str, text: &str| {
-        out.push_str("<span class=\"");
-        out.push_str(class);
-        out.push_str("\">");
-        out.push_str(&escape(text));
-        out.push_str("</span>");
+    let span = |output: &mut String, class: &str, text: &str| {
+        output.push_str("<span class=\"");
+        output.push_str(class);
+        output.push_str("\">");
+        output.push_str(&escape(text));
+        output.push_str("</span>");
     };
     while i < n {
-        let c = chars[i];
+        let ch = chars[i];
         // comments
-        if c == '/' && i + 1 < n && chars[i + 1] == '/' {
+        if ch == '/' && i + 1 < n && chars[i + 1] == '/' {
             let start = i;
             while i < n && chars[i] != '\n' {
                 i += 1;
             }
             span(
-                &mut out,
+                &mut output,
                 "comment",
                 &chars[start..i].iter().collect::<String>(),
             );
             continue;
         }
-        if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+        if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
             let start = i;
             i += 2;
             while i + 1 < n && !(chars[i] == '*' && chars[i + 1] == '/') {
@@ -182,18 +182,18 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             }
             i = (i + 2).min(n);
             span(
-                &mut out,
+                &mut output,
                 "comment",
                 &chars[start..i].iter().collect::<String>(),
             );
             continue;
         }
         // strings: "..", @"..", $"..", $@"..", '..'
-        let str_start = if c == '"' || c == '\'' {
+        let str_start = if ch == '"' || ch == '\'' {
             Some(0)
-        } else if (c == '@' || c == '$') && i + 1 < n && chars[i + 1] == '"' {
+        } else if (ch == '@' || ch == '$') && i + 1 < n && chars[i + 1] == '"' {
             Some(1)
-        } else if (c == '$' || c == '@')
+        } else if (ch == '$' || ch == '@')
             && i + 2 < n
             && (chars[i + 1] == '@' || chars[i + 1] == '$')
             && chars[i + 2] == '"'
@@ -228,14 +228,14 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             }
             let i2 = i.min(n);
             span(
-                &mut out,
+                &mut output,
                 "string",
                 &chars[start..i2].iter().collect::<String>(),
             );
             i = i2;
             continue;
         }
-        if c.is_ascii_digit() {
+        if ch.is_ascii_digit() {
             let start = i;
             while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
             {
@@ -245,13 +245,13 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
                 i += 1;
             }
             span(
-                &mut out,
+                &mut output,
                 "number",
                 &chars[start..i].iter().collect::<String>(),
             );
             continue;
         }
-        if c.is_alphabetic() || c == '_' {
+        if ch.is_alphabetic() || ch == '_' {
             let start = i;
             while i < n && (chars[i].is_alphanumeric() || chars[i] == '_') {
                 i += 1;
@@ -259,25 +259,25 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             let word: String = chars[start..i].iter().collect();
             let kw = is_keyword(&word);
             if let Some((href, class)) = link(&word) {
-                out.push_str(&format!("<a href=\"{}\" class=\"{class}\">", escape(&href)));
+                output.push_str(&format!("<a href=\"{}\" class=\"{class}\">", escape(&href)));
                 if kw {
-                    span(&mut out, "kw", &word);
+                    span(&mut output, "kw", &word);
                 } else {
-                    out.push_str(&escape(&word));
+                    output.push_str(&escape(&word));
                 }
-                out.push_str("</a>");
+                output.push_str("</a>");
             } else if kw {
-                span(&mut out, "kw", &word);
+                span(&mut output, "kw", &word);
             } else {
-                out.push_str(&escape(&word));
+                output.push_str(&escape(&word));
             }
             continue;
         }
         let mut buf = [0u8; 4];
-        out.push_str(&escape(c.encode_utf8(&mut buf)));
+        output.push_str(&escape(ch.encode_utf8(&mut buf)));
         i += 1;
     }
-    out
+    output
 }
 
 pub fn csharp_plain(code: &str) -> String {
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn keywords_are_sorted() {
         let mut sorted = KEYWORDS.to_vec();
-        sorted.sort();
+        sorted.sort_unstable();
         assert_eq!(sorted, KEYWORDS);
     }
 

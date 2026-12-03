@@ -34,30 +34,29 @@ use std::time::Instant;
 fn main() -> Result<()> {
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let framework = env("CSDOC_FRAMEWORK").unwrap_or_else(|| "net-10.0".into());
-    let out = PathBuf::from(env("CSDOC_OUT").unwrap_or_else(|| "target/doc".into()));
+    let output_dir = PathBuf::from(env("CSDOC_OUT").unwrap_or_else(|| "target/doc".into()));
     let ns = env("CSDOC_NS");
 
-    let repo = match env("CSDOC_REPO") {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            let repo = fetch::default_repo_dir();
-            let t = Instant::now();
-            fetch::fetch(&repo)?;
-            println!(
-                "Fetched {} in {:.1}s ({})",
-                repo.display(),
-                t.elapsed().as_secs_f64(),
-                fetch::revision(&repo).unwrap_or_default()
-            );
-            repo
-        }
+    let repo = if let Some(dir) = env("CSDOC_REPO") {
+        PathBuf::from(dir)
+    } else {
+        let repo = fetch::default_repo_dir();
+        let t = Instant::now();
+        fetch::fetch(&repo)?;
+        println!(
+            "Fetched {} in {:.1}s ({})",
+            repo.display(),
+            t.elapsed().as_secs_f64(),
+            fetch::revision(&repo).unwrap_or_default()
+        );
+        repo
     };
-    build(&repo, &framework, &out, ns.as_deref())?;
-    report_links(&out);
+    build(&repo, &framework, &output_dir, ns.as_deref())?;
+    report_links(&output_dir);
     Ok(())
 }
 
-fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<()> {
+fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> Result<()> {
     let xml = repo.join("xml");
     if !xml.is_dir() {
         bail!(
@@ -86,9 +85,7 @@ fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<(
 
     let t = Instant::now();
     let version = format!(".NET {}", framework.trim_start_matches("net-"));
-    let source_rev = fetch::revision(repo)
-        .map(|r| format!("(api-docs {r})"))
-        .unwrap_or_default();
+    let source_rev = fetch::revision(repo).map_or_default(|r| format!("(api-docs {r})"));
     let assets = assets::Assets::load()?;
     println!(
         "Using rustdoc {} frontend from {}",
@@ -97,7 +94,7 @@ fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<(
     );
     let site = render::Site {
         model: &model,
-        out: out.to_path_buf(),
+        output_dir: output_dir.to_path_buf(),
         repo: repo.to_path_buf(),
         version,
         source_rev,
@@ -112,7 +109,7 @@ fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<(
         stats.pages,
         stats.assets,
         stats.bytes as f64 / 1_048_576.0,
-        out.display(),
+        output_dir.display(),
         t.elapsed().as_secs_f64(),
         if stats.failed > 0 {
             format!(", {} pages failed", stats.failed)
@@ -123,15 +120,15 @@ fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<(
     println!(
         "Total {:.1}s. Open {}",
         start.elapsed().as_secs_f64(),
-        out.join("System").join("index.html").display()
+        output_dir.join("System").join("index.html").display()
     );
     Ok(())
 }
 
 /// Print a local link check of the generated site (informational; never fails the build).
-fn report_links(out: &Path) {
+fn report_links(output_dir: &Path) {
     let t = Instant::now();
-    let r = linkcheck::check(out);
+    let r = linkcheck::check(output_dir);
     println!(
         "Checked {} local links in {} files in {:.1}s: {} broken",
         r.links,
@@ -142,7 +139,7 @@ fn report_links(out: &Path) {
     for (file, href) in r.broken.iter().take(20) {
         println!(
             "  {} -> {href}",
-            file.strip_prefix(out).unwrap_or(file).display()
+            file.strip_prefix(output_dir).unwrap_or(file).display()
         );
     }
 }

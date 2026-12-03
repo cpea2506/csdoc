@@ -15,8 +15,7 @@ const SPARSE_PATHS: [&str; 2] = ["xml", "snippets/csharp"];
 pub fn cache_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
     home.join(".cache").join("csdoc")
 }
 
@@ -38,8 +37,7 @@ fn has_git() -> bool {
     Command::new("git")
         .arg("--version")
         .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+        .is_ok_and(|o| o.status.success())
 }
 
 pub fn fetch(repo: &Path) -> Result<()> {

@@ -31,7 +31,7 @@ fn table() -> &'static HashMap<String, String> {
     TABLE.get_or_init(|| {
         RECORDED
             .lines()
-            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter_map(|v| Some((v["h"].as_str()?.to_string(), v["o"].as_str()?.to_string())))
             .collect()
     })
@@ -58,7 +58,7 @@ pub fn has_output(full: &str) -> bool {
 /// `full` is the whole block (hash key); `shown` is what is displayed.
 pub fn with_output(full: &str, shown: &str) -> String {
     match table().get(&code_hash(full)) {
-        Some(out) => format!("{shown}\n\n{}", comment(out)),
+        Some(output) => format!("{shown}\n\n{}", comment(output)),
         None => shown.to_string(),
     }
 }
@@ -77,7 +77,7 @@ fn dumping() -> bool {
 fn runnable(code: &str) -> bool {
     !code
         .lines()
-        .any(|l| l.starts_with("void Example") || l.starts_with("async Task Example"))
+        .any(|line| line.starts_with("void Example") || line.starts_with("async Task Example"))
 }
 
 /// Remember a block for `write_dump` (only when `CSDOC_DUMP_EXAMPLES` is set).
@@ -96,12 +96,12 @@ pub fn write_dump() -> std::io::Result<Option<usize>> {
         return Ok(None);
     };
     let map = dump_slot().lock().unwrap();
-    let mut out = String::new();
+    let mut output = String::new();
     for (h, code) in map.iter() {
-        out.push_str(&serde_json::json!({ "h": h, "code": code }).to_string());
-        out.push('\n');
+        output.push_str(&serde_json::json!({ "h": h, "code": code }).to_string());
+        output.push('\n');
     }
-    std::fs::write(path, out)?;
+    std::fs::write(path, output)?;
     Ok(Some(map.len()))
 }
 
