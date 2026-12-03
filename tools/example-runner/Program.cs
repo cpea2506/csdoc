@@ -79,9 +79,14 @@ static class Program
 
         if (!resume)
         {
-            if (Directory.Exists(work)) Directory.Delete(work, true);
+            // Keep results-* from earlier runs (they are keyed by block hash and make reruns incremental).
+            foreach (var d in new[] { proj, cwd })
+                if (Directory.Exists(d)) Directory.Delete(d, true);
             Directory.CreateDirectory(proj);
             Directory.CreateDirectory(cwd);
+            if (Directory.Exists(work))
+                foreach (var f in Directory.GetFiles(work, "results-*"))
+                    if (f.EndsWith(".current") || f.EndsWith(".done") || f.EndsWith(".log")) File.Delete(f);
             File.Copy(Path.Combine(SourceDir(), "ExampleRunner.csproj"), Path.Combine(proj, "ExampleRunner.csproj"));
             File.Copy(Path.Combine(SourceDir(), "Program.cs"), Path.Combine(proj, "Program.cs"));
             if (limit > 0)
@@ -124,7 +129,7 @@ static class Program
 
         Console.WriteLine("4/4 merging");
         var target = Path.Combine(repo, "data", "example-outputs.jsonl");
-        Merge(target, fwd, rev);
+        Merge(target, fwd, rev, blocks);
         Console.WriteLine($"wrote {target}");
         return 0;
     }
@@ -193,9 +198,17 @@ static class Program
     static int Run(string results, int shard, int shards, bool reverse)
     {
         var done = new HashSet<string>();
-        if (File.Exists(results))
-            foreach (var l in File.ReadLines(results))
+        // Anything any shard of this pass already decided is skipped, so results carry over between
+        // runs even when the set of blocks (and so the sharding) changed.
+        var stem = Regex.Replace(Path.GetFileName(results), @"\.\d+$", "");
+        var dirOfResults = Path.GetDirectoryName(Path.GetFullPath(results));
+        foreach (var f in Directory.GetFiles(dirOfResults, stem + ".*").Where(f => Regex.IsMatch(f, @"\.\d+$")))
+        {
+            using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var sr = new StreamReader(fs);
+            for (string l; (l = sr.ReadLine()) != null;)
                 try { done.Add(JsonDocument.Parse(l).RootElement.GetProperty("h").GetString()); } catch { }
+        }
 
         var types = Assembly.GetExecutingAssembly().GetTypes()
             .Where(t => t.Name.StartsWith("S_"))
@@ -253,9 +266,17 @@ static class Program
         return d;
     }
 
-    static int Merge(string data, string a, string b)
+    static int Merge(string data, string a, string b, string blocks = null)
     {
         var ra = Load(a); var rb = Load(b);
+        if (blocks != null)
+        {
+            // Results cached from older runs may belong to blocks that no longer exist.
+            var current = new HashSet<string>();
+            foreach (var l in File.ReadLines(blocks))
+                using (var doc = JsonDocument.Parse(l)) current.Add(doc.RootElement.GetProperty("h").GetString());
+            ra = ra.Where(k => current.Contains(k.Key)).ToDictionary(k => k.Key, k => k.Value);
+        }
         var leaks = new[] { Environment.UserName, Environment.MachineName, Environment.CurrentDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Path.GetTempPath().TrimEnd('\\', '/'), AppContext.BaseDirectory.TrimEnd('\\', '/') }
             .Where(s => !string.IsNullOrWhiteSpace(s) && s.Length > 2).ToArray();

@@ -23,6 +23,8 @@ dotnet run --project tools/example-runner -c Release -- all target/blocks.jsonl 
 
 (PowerShell: `$env:CSDOC_DUMP_EXAMPLES = "target/blocks.jsonl"; cargo run --release`.) The runner works the same on macOS, Linux and Windows; `--resume` continues an interrupted run in the same `--work` folder.
 
+The Pages workflow does this on every deploy, so the live site is always current. Results are cached by block hash between runs, so after the first slow build (about 30 to 60 minutes) only new or changed blocks run. If that step fails, the site builds with the committed `data/example-outputs.jsonl`; refresh it locally and commit it when you want the repository copy to match.
+
 The runner compiles each block, runs it twice on this machine (second pass in reverse order), and keeps only outputs that match, are non-empty and short, and contain no local names. Blocks that use processes, the network, the registry, native memory or machine-specific values are skipped.
 
 ## Layout

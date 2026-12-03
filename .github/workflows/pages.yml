@@ -39,6 +39,27 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # Record what the generated examples print (see "Example output comments" in
+      # CONTRIBUTING.md). Results are cached by block hash, so only new or changed blocks run
+      # after the first (slow) build. If any step fails, the site still builds with the
+      # data/example-outputs.jsonl committed in the repository.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/csdoc-examples/results-*
+          key: example-results-${{ github.run_id }}
+          restore-keys: example-results-
+
+      - name: Record example output
+        continue-on-error: true
+        timeout-minutes: 90
+        run: |
+          CSDOC_DUMP_EXAMPLES="$RUNNER_TEMP/blocks.jsonl" CSDOC_OUT="$RUNNER_TEMP/dump-site" cargo run --release
+          dotnet run --project tools/example-runner -c Release -- all "$RUNNER_TEMP/blocks.jsonl" --work "$RUNNER_TEMP/csdoc-examples"
+
       - name: Build the site
         run: cargo run --release
         env:
