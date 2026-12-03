@@ -1,11 +1,12 @@
-// Stand-in for rustdoc's `stringdex` loader (the `data-stringdex-js` file).
-// main.js queues "load the search script" in window.StringdexOnload and then loads
-// this file; csdoc's index is plain JSON, so we just run the queue.
+// Replaces rustdoc's `stringdex` loader (the `data-stringdex-js` file).
+// rustdoc's main.js queues "load the search script" in `window.StringdexOnload`, then
+// loads this file. csdoc's index is plain JSON, so all we do is run the queued callbacks.
 (function () {
   "use strict";
   const queued = Array.isArray(window.StringdexOnload)
     ? window.StringdexOnload
     : [];
-  window.StringdexOnload = { push: (f) => f() };
-  queued.forEach((f) => f());
+  // Later callers run immediately instead of waiting in the queue.
+  window.StringdexOnload = { push: (callback) => callback() };
+  queued.forEach((callback) => callback());
 })();

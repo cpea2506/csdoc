@@ -5,7 +5,10 @@
 (function () {
   "use strict";
   const state = window.searchState;
-  if (!state) return;
+
+  if (!state) {
+    return;
+  }
 
   // Kind codes from render.rs (search_index): [search filter name, rustdoc class, label].
   const KINDS = [
@@ -34,212 +37,314 @@
   const MAX_RESULTS = 200;
   const root = window.rootPath || "";
 
-  const esc = (s) =>
-    String(s)
+  const escapeHtml = (text) =>
+    String(text)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
-  const stripGenerics = (s) => {
-    let prev;
+
+  // `List<Dictionary<K,V>>` -> `List`: repeat until no generic arguments are left.
+  const stripGenerics = (text) => {
+    let previous;
     do {
-      prev = s;
-      s = s.replace(/<[^<>]*>/g, "");
-    } while (s !== prev);
-    return s;
+      previous = text;
+      text = text.replace(/<[^<>]*>/g, "");
+    } while (text !== previous);
+    return text;
   };
+
+  // The index is a set of arrays (see `search_index` in render.rs):
+  //   types:   [kindCode, namespaceIndex, name, url, description]
+  //   members: [kindCode, typeIndex, name, anchor]
+  const NAMESPACE_KIND = 0;
 
   let typeKeys = null;
   let memberKeys = null;
+
+  // Lowercased search keys, built once when the index has loaded.
   function prepare() {
-    const idx = window.searchIndex;
-    typeKeys = idx.t.map((t) => {
-      const plain = stripGenerics(t[2]).toLowerCase();
-      const ns = (idx.ns[t[1]] || "").toLowerCase();
+    const index = window.searchIndex;
+    typeKeys = index.t.map(([kindCode, namespaceIndex, name]) => {
+      const plain = stripGenerics(name).toLowerCase();
+      const namespace = (index.ns[namespaceIndex] || "").toLowerCase();
       return {
         last: plain.split(".").pop(),
-        full: t[0] === 0 ? plain : ns + "." + plain,
+        full: kindCode === NAMESPACE_KIND ? plain : namespace + "." + plain,
       };
     });
-    memberKeys = idx.m.map((m) => m[2].toLowerCase());
+    memberKeys = index.m.map(([, , name]) => name.toLowerCase());
   }
 
-  function score(name, q) {
-    if (name === q) return 0;
-    if (name.startsWith(q)) return 1;
-    const i = name.indexOf(q);
-    return i > 0 ? 2 + Math.min(i, 20) / 100 : -1;
-  }
-
-  function search(raw) {
-    const idx = window.searchIndex;
-    let q = raw.trim().toLowerCase();
-    let kind = null;
-    const m = q.match(/^([a-z]+):\s*(.*)$/);
-    if (m && KINDS.some((k) => k[0] === m[1])) {
-      kind = m[1];
-      q = m[2];
+  // Lower is better: 0 exact, 1 prefix, 2+ contained (earlier is better), -1 no match.
+  function score(name, query) {
+    if (name === query) {
+      return 0;
     }
-    q = stripGenerics(q).replace(/\s+/g, "").replace(/::/g, ".");
-    if (!q) return [];
-    const dot = q.lastIndexOf(".");
-    const prefix = dot > 0 ? q.slice(0, dot) : "";
-    const name = dot > 0 ? q.slice(dot + 1) : q;
+
+    if (name.startsWith(query)) {
+      return 1;
+    }
+
+    const position = name.indexOf(query);
+    return position > 0 ? 2 + Math.min(position, 20) / 100 : -1;
+  }
+
+  function search(rawQuery) {
+    const index = window.searchIndex;
+    let query = rawQuery.trim().toLowerCase();
+    let kindFilter = null;
+
+    // A leading `class:` or `method:` limits the search to that kind.
+    const filter = query.match(/^([a-z]+):\s*(.*)$/);
+
+    if (filter && KINDS.some((kind) => kind[0] === filter[1])) {
+      kindFilter = filter[1];
+      query = filter[2];
+    }
+
+    query = stripGenerics(query).replace(/\s+/g, "").replace(/::/g, ".");
+
+    if (!query) {
+      return [];
+    }
+
+    // `list.add` searches for `add` inside types that match `list`.
+    const lastDot = query.lastIndexOf(".");
+    const pathPrefix = lastDot > 0 ? query.slice(0, lastDot) : "";
+    const name = lastDot > 0 ? query.slice(lastDot + 1) : query;
     const results = [];
-    for (let i = 0; i < idx.t.length; i++) {
-      const t = idx.t[i];
-      const k = KINDS[t[0]];
-      if (kind && k[0] !== kind) continue;
-      const key = typeKeys[i];
-      let s;
-      if (t[0] === 0) {
-        s = score(key.full, q);
-        if (s < 0) s = score(key.last, q);
-      } else {
-        if (prefix && !key.full.includes(prefix)) continue;
-        s = score(key.last, name || key.last);
-        if (s < 0 && dot < 0 && key.full.includes(q)) s = 3;
+
+    for (let i = 0; i < index.t.length; i++) {
+      const [kindCode, namespaceIndex, typeName, url, description] = index.t[i];
+      const kind = KINDS[kindCode];
+
+      if (kindFilter && kind[0] !== kindFilter) {
+        continue;
       }
-      if (s < 0) continue;
-      const ns =
-        t[0] === 0
-          ? t[2].includes(".")
-            ? t[2].slice(0, t[2].lastIndexOf(".") + 1)
+
+      const key = typeKeys[i];
+      let rank;
+
+      if (kindCode === NAMESPACE_KIND) {
+        rank = score(key.full, query);
+
+        if (rank < 0) {
+          rank = score(key.last, query);
+        }
+      } else {
+        if (pathPrefix && !key.full.includes(pathPrefix)) {
+          continue;
+        }
+
+        rank = score(key.last, name || key.last);
+
+        if (rank < 0 && lastDot < 0 && key.full.includes(query)) {
+          rank = 3;
+        }
+      }
+
+      if (rank < 0) {
+        continue;
+      }
+
+      const namespacePath =
+        kindCode === NAMESPACE_KIND
+          ? typeName.includes(".")
+            ? typeName.slice(0, typeName.lastIndexOf(".") + 1)
             : ""
-          : idx.ns[t[1]] + ".";
-      const shown = t[0] === 0 ? t[2].slice(ns.length) : t[2];
+          : index.ns[namespaceIndex] + ".";
+      const shownName =
+        kindCode === NAMESPACE_KIND
+          ? typeName.slice(namespacePath.length)
+          : typeName;
+
       results.push({
-        s: s + t[2].length / 1000,
-        k,
-        path: ns,
-        name: shown,
-        href: root + t[3],
-        desc: t[4],
+        rank: rank + typeName.length / 1000,
+        kind,
+        path: namespacePath,
+        name: shownName,
+        href: root + url,
+        description,
       });
     }
-    if (!kind || MEMBER_KINDS.has(kind)) {
-      for (let i = 0; i < idx.m.length; i++) {
-        const mm = idx.m[i];
-        const k = KINDS[mm[0]];
-        if (kind && k[0] !== kind) continue;
-        let s = score(memberKeys[i], name);
-        if (s < 0 || s > 1.5) continue; // members: exact or prefix matches only
-        const ownerKey = typeKeys[mm[1]];
-        if (
-          prefix &&
-          !ownerKey.full.endsWith(prefix) &&
-          !ownerKey.last.includes(prefix)
-        )
+
+    if (!kindFilter || MEMBER_KINDS.has(kindFilter)) {
+      for (let i = 0; i < index.m.length; i++) {
+        const [kindCode, typeIndex, memberName, anchor] = index.m[i];
+        const kind = KINDS[kindCode];
+
+        if (kindFilter && kind[0] !== kindFilter) {
           continue;
-        if (
-          prefix &&
-          (ownerKey.last === prefix || ownerKey.full.endsWith("." + prefix))
-        )
-          s -= 0.4;
-        const owner = idx.t[mm[1]];
+        }
+
+        // Members match on exact or prefix only.
+        let rank = score(memberKeys[i], name);
+
+        if (rank < 0 || rank > 1.5) {
+          continue;
+        }
+
+        const ownerKey = typeKeys[typeIndex];
+        const matchesPrefix =
+          ownerKey.full.endsWith(pathPrefix) ||
+          ownerKey.last.includes(pathPrefix);
+
+        if (pathPrefix && !matchesPrefix) {
+          continue;
+        }
+
+        // `list.add`: put members of the exact type `list` first.
+        const isExactOwner =
+          ownerKey.last === pathPrefix ||
+          ownerKey.full.endsWith("." + pathPrefix);
+
+        if (pathPrefix && isExactOwner) {
+          rank -= 0.4;
+        }
+
+        const owner = index.t[typeIndex];
+        const [, ownerNamespaceIndex, ownerName, ownerUrl] = owner;
         results.push({
-          s: s + 0.5 + mm[2].length / 1000,
-          k,
-          path: idx.ns[owner[1]] + "." + owner[2] + ".",
-          name: mm[2],
-          href: root + owner[3] + "#" + mm[3],
-          desc: "",
+          rank: rank + 0.5 + memberName.length / 1000,
+          kind,
+          path: index.ns[ownerNamespaceIndex] + "." + ownerName + ".",
+          name: memberName,
+          href: root + ownerUrl + "#" + anchor,
+          description: "",
         });
       }
     }
-    results.sort((a, b) => a.s - b.s);
+
+    results.sort((a, b) => a.rank - b.rank);
     return results.slice(0, MAX_RESULTS);
   }
 
   // Long paths like `System.Collections.Generic.Dictionary<TKey,TValue>.KeyCollection` wrap
   // at the dots and commas instead of in the middle of a word.
-  function breakable(s) {
-    return esc(s).replace(/([.,])/g, "$1<wbr>");
+  function breakable(text) {
+    return escapeHtml(text).replace(/([.,])/g, "$1<wbr>");
   }
 
-  function render(raw) {
-    const out = state.outputElement();
-    if (!out) return;
-    const results = search(raw);
-    let rows = "";
-    for (const r of results) {
-      rows +=
-        `<a class="result-${r.k[1]}" href="${esc(r.href)}"><span class="result-name">` +
-        `<span class="typename">${r.k[2]}</span><div class="path">${breakable(r.path)}<span class="${r.k[1]}">${breakable(r.name)}</span></div>` +
-        `</span><div class="desc">${esc(r.desc)}</div></a>`;
+  function render(rawQuery) {
+    const output = state.outputElement();
+
+    if (!output) {
+      return;
     }
+
+    const results = search(rawQuery);
+    let rows = "";
+    for (const result of results) {
+      const [, cssClass, label] = result.kind;
+      rows +=
+        `<a class="result-${cssClass}" href="${escapeHtml(result.href)}"><span class="result-name">` +
+        `<span class="typename">${label}</span><div class="path">${breakable(result.path)}<span class="${cssClass}">${breakable(result.name)}</span></div>` +
+        `</span><div class="desc">${escapeHtml(result.description)}</div></a>`;
+    }
+
     const count =
       results.length >= MAX_RESULTS ? MAX_RESULTS + "+" : results.length;
     const body = results.length
       ? `<ul class="search-results active">${rows}</ul>`
       : `<div class="search-failed active">No results :(<br/>Try a shorter query, a dotted path like <code>list.add</code>, or a kind filter such as <code>class:</code>.</div>`;
-    out.innerHTML = `<div id="search-tabs"><button class="selected">In Names<span class="count">&nbsp;(${count})&nbsp;</span></button></div><div id="results">${body}</div>`;
+
+    output.innerHTML = `<div id="search-tabs"><button class="selected">In Names<span class="count">&nbsp;(${count})&nbsp;</span></button></div><div id="results">${body}</div>`;
     const switcher = document.querySelector(".search-switcher");
-    if (switcher) switcher.textContent = "Search results";
+
+    if (switcher) {
+      switcher.textContent = "Search results";
+    }
+
     state.showResults();
-    document.title = `"${raw.trim()}" Search - .NET`;
+    document.title = `"${rawQuery.trim()}" Search - .NET`;
+
+    // Keep the query in the address bar. This throws on `file://` pages, which is fine.
     try {
       const url = new URL(window.location.href);
-      url.searchParams.set("search", raw);
+      url.searchParams.set("search", rawQuery);
       history.replaceState(null, "", url);
-    } catch (e) {
-      /* file:// */
+    } catch {
+      // Not allowed here; the search still works.
     }
   }
 
-  function whenIndex(cb) {
+  // The index loads asynchronously; wait for it, then run `callback`.
+  function whenIndex(callback) {
     if (window.searchIndex) {
-      if (!typeKeys) prepare();
-      cb();
+      if (!typeKeys) {
+        prepare();
+      }
+
+      callback();
     } else {
-      setTimeout(() => whenIndex(cb), 25);
+      setTimeout(() => whenIndex(callback), 25);
     }
   }
 
   const input = state.inputElement();
-  if (!input) return;
+
+  if (!input) {
+    return;
+  }
+
   document
     .querySelectorAll(".search-form.loading")
-    .forEach((f) => f.classList.remove("loading"));
-  if (input.form)
-    input.form.addEventListener("submit", (e) => e.preventDefault());
+    .forEach((form) => form.classList.remove("loading"));
+
+  if (input.form) {
+    input.form.addEventListener("submit", (event) => event.preventDefault());
+  }
 
   let timer = null;
   const run = () => {
-    const q = input.value;
-    if (!q.trim()) {
+    const query = input.value;
+
+    if (!query.trim()) {
       state.hideResults();
       return;
     }
-    whenIndex(() => render(q));
+    whenIndex(() => render(query));
   };
   input.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(run, 100);
   });
-  input.addEventListener("keydown", (e) => {
+  // Enter opens the first result; the arrow keys move between results.
+  input.addEventListener("keydown", (event) => {
     const first = document.querySelector("#results .search-results a");
-    if (e.key === "Enter" && first) {
-      e.preventDefault();
+    if (event.key === "Enter" && first) {
+      event.preventDefault();
       window.location.href = first.href;
-    } else if (e.key === "ArrowDown" && first) {
-      e.preventDefault();
+    } else if (event.key === "ArrowDown" && first) {
+      event.preventDefault();
       first.focus();
     }
   });
-  state.containerElement().addEventListener("keydown", (e) => {
-    const a = e.target.closest && e.target.closest(".search-results a");
-    if (!a) return;
-    if (e.key === "ArrowDown" && a.nextElementSibling) {
-      e.preventDefault();
-      a.nextElementSibling.focus();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      (a.previousElementSibling || input).focus();
+  state.containerElement().addEventListener("keydown", (event) => {
+    const link =
+      event.target.closest && event.target.closest(".search-results a");
+
+    if (!link) {
+      return;
+    }
+
+    if (event.key === "ArrowDown" && link.nextElementSibling) {
+      event.preventDefault();
+      link.nextElementSibling.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      (link.previousElementSibling || input).focus();
     }
   });
 
   const params = state.getQueryStringParams();
-  if (!input.value && params.search) input.value = params.search;
-  if (input.value) run();
+
+  if (!input.value && params.search) {
+    input.value = params.search;
+  }
+
+  if (input.value) {
+    run();
+  }
 })();
