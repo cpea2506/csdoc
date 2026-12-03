@@ -1,18 +1,14 @@
 name: Pages
 
-# Builds the site and deploys it to GitHub Pages.
-#  - on every push to main (code changes),
-#  - on a schedule, but only when dotnet/dotnet-api-docs has new commits since the
-#    last deploy (GitHub cannot notify us when another repository changes, so we poll),
-#  - manually, always.
+# Builds the site and deploys it to GitHub Pages: on every push to main, on demand,
+# and when upstream.yml finds new dotnet-api-docs commits.
 #
 # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "17 */6 * * *"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -23,47 +19,18 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
-env:
-  UPSTREAM: https://github.com/dotnet/dotnet-api-docs
-
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    outputs:
-      upstream: ${{ steps.upstream.outputs.sha }}
-      build: ${{ steps.decide.outputs.build }}
-    steps:
-      - name: Latest upstream commit
-        id: upstream
-        run: echo "sha=$(git ls-remote "$UPSTREAM" HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Decide whether to build
-        id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
-        run: |
-          build=true
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            # The deployed site records the upstream commit it was built from.
-            url=$(gh api "repos/${{ github.repository }}/pages" --jq .html_url 2>/dev/null || true)
-            deployed=$(curl -fsSL "${url}api-docs-rev.txt" 2>/dev/null || true)
-            echo "deployed=$deployed upstream=$UPSTREAM_SHA"
-            if [ -n "$deployed" ] && [ "$deployed" = "$UPSTREAM_SHA" ]; then
-              build=false
-            fi
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-
   deploy:
-    needs: check
-    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+
+      # The commit the site is built from; upstream.yml compares against it.
+      - name: Latest dotnet-api-docs commit
+        run: echo "UPSTREAM_SHA=$(git ls-remote https://github.com/dotnet/dotnet-api-docs HEAD | cut -f1)" >> "$GITHUB_ENV"
 
       # rust-docs provides rustdoc's frontend (CSS, fonts, main.js) that the site reuses.
       - uses: dtolnay/rust-toolchain@stable
@@ -79,7 +46,7 @@ jobs:
 
       - name: Record the upstream commit
         run: |
-          echo "${{ needs.check.outputs.upstream }}" > site/api-docs-rev.txt
+          echo "$UPSTREAM_SHA" > site/api-docs-rev.txt
           touch site/.nojekyll
 
       - uses: actions/configure-pages@v5
