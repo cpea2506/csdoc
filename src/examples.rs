@@ -1571,6 +1571,87 @@ impl<'a> Gen<'a> {
             })
     }
 
+    /// Attributes are applied, not constructed: `[JsonPropertyName("name")]` on a property,
+    /// on the first target its `[AttributeUsage]` allows (none declared means all).
+    fn attribute_example(&self) -> Option<String> {
+        let name = self.type_cs();
+        let short = name.strip_suffix("Attribute").filter(|s| !s.is_empty())?;
+        if self.et.kind != TypeKind::Class
+            || short.contains('<')
+            || self.et.signature.contains("abstract ")
+            || self.et.signature.contains("static ")
+        {
+            return None;
+        }
+        let mut b = Builder::default();
+        // Attribute arguments must be constants: literals, enum members or `typeof`.
+        let args = self
+            .et
+            .members
+            .iter()
+            .filter(|m| m.kind == MemberKind::Constructor && m.signature.starts_with("public"))
+            .filter_map(|m| {
+                m.param_types
+                    .iter()
+                    .zip(&m.param_names)
+                    .map(|(full, pname)| {
+                        let cs = self.cs_type(full, &m.signature);
+                        let v = self.value(&cs, Some(full), pname, &mut b)?;
+                        let constant = v.starts_with(['"', '\'', '-'])
+                            || v.starts_with(|c: char| c.is_ascii_digit())
+                            || v == "true"
+                            || v == "false"
+                            || v.starts_with("typeof(")
+                            || self.kind_of(full) == Some(TypeKind::Enum);
+                        constant.then_some(v)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            // One argument reads best (`[Obsolete("...")]`), then none (`[Required]`), then more.
+            .min_by_key(|a| (a.len() != 1, a.len()))?;
+        let attr = if args.is_empty() {
+            format!("[{short}]")
+        } else {
+            format!("[{short}({})]", args.join(", "))
+        };
+        let usage = self
+            .et
+            .attribute_usage
+            .as_deref()
+            .unwrap_or("AttributeTargets.All");
+        let allows = |t: &str| {
+            usage.contains("AttributeTargets.All")
+                || usage.contains(&format!("AttributeTargets.{t}"))
+        };
+        let code = if allows("Property") {
+            format!("class Person\n{{\n    {attr}\n    public string Name {{ get; set; }}\n}}")
+        } else if allows("Method") {
+            format!(
+                "class OrderService\n{{\n    {attr}\n    public void PlaceOrder()\n    {{\n    }}\n}}"
+            )
+        } else if allows("Class") {
+            format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
+        } else if allows("Field") {
+            format!("class Counter\n{{\n    {attr}\n    private int count;\n}}")
+        } else if allows("Parameter") {
+            format!(
+                "class Greeter\n{{\n    public void Greet({attr} string name)\n    {{\n    }}\n}}"
+            )
+        } else if allows("Enum") {
+            format!("{attr}\nenum Color\n{{\n    Red,\n    Green,\n    Blue,\n}}")
+        } else if allows("Struct") {
+            format!("{attr}\nstruct Point\n{{\n    public int X;\n    public int Y;\n}}")
+        } else if allows("Interface") {
+            format!("{attr}\ninterface IShape\n{{\n    double Area();\n}}")
+        } else if allows("Assembly") {
+            format!("[assembly: {}", &attr[1..])
+        } else {
+            return None;
+        };
+        b.lines.push(code);
+        Some(self.done(b))
+    }
+
     pub fn type_example(&self) -> Option<String> {
         self.used_ns.borrow_mut().clear();
         if !substitutable(&self.et.signature) {
@@ -1638,6 +1719,9 @@ impl<'a> Gen<'a> {
                 Some(self.done(b))
             }
             _ => {
+                if let Some(code) = self.attribute_example() {
+                    return Some(code);
+                }
                 let is_static_class = self.et.signature.contains("static class");
                 let is_exception = simple.ends_with("Exception")
                     && self.et.kind == TypeKind::Class
@@ -2002,6 +2086,31 @@ mod tests {
         assert_eq!(
             Gen::func_lambda(&["string".into()], "int").as_deref(),
             Some("x => x.Length")
+        );
+    }
+
+    #[test]
+    fn attributes_are_applied_not_constructed() {
+        let text = include_str!("../tests/fixtures/JsonPropertyNameAttribute.xml");
+        let ns = "System.Text.Json.Serialization";
+        let members =
+            ["M:System.Text.Json.Serialization.JsonPropertyNameAttribute.#ctor(System.String)"]
+                .into_iter()
+                .map(String::from)
+                .collect();
+        let et = crate::ecma::parse_type(text, "net-10.0", ns, &members).unwrap();
+        let model = Model {
+            moniker: "net-10.0".into(),
+            xml_root: Default::default(),
+            types: Vec::new(),
+            namespaces: [(ns.to_string(), Default::default())].into(),
+            links: Default::default(),
+            by_docid: Default::default(),
+            missing_files: 0,
+        };
+        assert_eq!(
+            Gen::new(&model, &et).type_example().unwrap(),
+            "using System.Text.Json.Serialization;\n\nclass Person\n{\n    [JsonPropertyName(\"name\")]\n    public string Name { get; set; }\n}"
         );
     }
 }

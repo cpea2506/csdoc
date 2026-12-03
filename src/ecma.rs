@@ -24,6 +24,8 @@ pub struct EcmaType {
     pub interfaces: Vec<String>,
     pub obsolete: Option<String>,
     pub experimental: bool,
+    /// Text of its `[System.AttributeUsage(...)]`, if it declares one (attribute classes only).
+    pub attribute_usage: Option<String>,
     /// Source text of the `<Docs>` element (re-parsed at render time).
     pub docs: String,
     pub members: Vec<EcmaMember>,
@@ -89,10 +91,11 @@ fn signature(node: Node, tag: &str, lang: &str, moniker: &str) -> Option<String>
     fallback
 }
 
-/// Returns (obsolete message, experimental) from `<Attributes>`.
-fn attributes(node: Node, moniker: &str) -> (Option<String>, bool) {
+/// Returns (obsolete message, experimental, `AttributeUsage` text) from `<Attributes>`.
+fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String>) {
     let mut obsolete = None;
     let mut experimental = false;
+    let mut usage = None;
     if let Some(attrs) = child(node, "Attributes") {
         for a in attrs
             .children()
@@ -114,10 +117,12 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool) {
                 obsolete = Some(msg);
             } else if name.starts_with("[System.Diagnostics.CodeAnalysis.Experimental") {
                 experimental = true;
+            } else if name.starts_with("[System.AttributeUsage") {
+                usage = Some(name.to_string());
             }
         }
     }
-    (obsolete, experimental)
+    (obsolete, experimental, usage)
 }
 
 fn docs_source(text: &str, node: Node) -> String {
@@ -175,7 +180,7 @@ pub fn parse_type(
             if v.is_empty() { names(false) } else { v }
         })
         .unwrap_or_default();
-    let (obsolete, experimental) = attributes(root, moniker);
+    let (obsolete, experimental, attribute_usage) = attributes(root, moniker);
 
     let mut out_members = Vec::new();
     if let Some(ms) = child(root, "Members") {
@@ -245,7 +250,7 @@ pub fn parse_type(
                 }
             }
             let (param_names, param_types) = params.into_iter().unzip();
-            let (mobs, mexp) = attributes(m, moniker);
+            let (mobs, mexp, _) = attributes(m, moniker);
             out_members.push(EcmaMember {
                 docid: mdocid,
                 name: mname,
@@ -273,6 +278,7 @@ pub fn parse_type(
         interfaces,
         obsolete,
         experimental,
+        attribute_usage,
         docs: docs_source(text, root),
         members: out_members,
     })
