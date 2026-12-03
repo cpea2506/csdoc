@@ -15,6 +15,7 @@ mod highlight;
 mod kind;
 mod linkcheck;
 mod model;
+mod outputs;
 mod render;
 mod sig;
 
@@ -103,6 +104,9 @@ fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<(
         assets,
     };
     let stats = site.build()?;
+    if let Some(n) = outputs::write_dump()? {
+        println!("Dumped {n} runnable example blocks for tools/run-examples.ps1");
+    }
     println!(
         "Wrote {} files + {} rustdoc assets ({:.1} MB) to {} in {:.1}s{}",
         stats.pages,

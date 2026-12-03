@@ -19,7 +19,7 @@ csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dot
 
 1. Build the site:
 
-   ```powershell
+   ```sh
    cargo run --release
    ```
 
@@ -27,8 +27,8 @@ csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dot
 
 2. Serve it with any static server:
 
-   ```powershell
-   python -m http.server -d target/doc
+   ```sh
+   python3 -m http.server -d target/doc
    ```
 
 3. Open <http://localhost:8000/System/index.html>.
@@ -46,10 +46,11 @@ csdoc takes no arguments. Set these environment variables to change its behavior
 
 For a fast iteration loop, build a single namespace:
 
-```powershell
-$env:CSDOC_NS = "System.Collections*"
-cargo run --release
+```sh
+CSDOC_NS="System.Collections*" cargo run --release
 ```
+
+On Windows PowerShell: `$env:CSDOC_NS = "System.Collections*"; cargo run --release`.
 
 ## Deploying your own copy
 

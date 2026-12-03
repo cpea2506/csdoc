@@ -1083,10 +1083,17 @@ fn generated_block_note(code: &str, note: &str) -> String {
         .filter(|l| !(l.starts_with("using ") && l.ends_with(';')))
         .collect::<Vec<_>>()
         .join("\n");
+    crate::outputs::record(code);
+    let note = if crate::outputs::has_output(code) {
+        format!("{note} The output was recorded by running it on .NET 10.")
+    } else {
+        note.to_string()
+    };
+    let body = crate::outputs::with_output(code, body.trim());
     format!(
         "{}<p class=\"csdoc-generated-note\">{note}</p>",
         docs::code_block(
-            &crate::highlight::csharp_plain(body.trim()),
+            &crate::highlight::csharp_plain(&body),
             " data-generated=\"\""
         )
     )
