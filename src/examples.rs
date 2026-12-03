@@ -606,6 +606,25 @@ fn param_modifiers(signature: &str, count: usize) -> Vec<&'static str> {
         .collect()
 }
 
+/// The name with every `<...>` part removed, so generic parameters stay out of class names.
+fn without_generics(name: &str) -> String {
+    let mut depth = 0;
+
+    name.chars()
+        .filter(|character| match character {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth -= 1;
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
+}
+
 /// Top-level generic arguments: `Func<int, bool>` -> (`Func`, [`int`, `bool`]).
 fn generic_args(csharp_type: &str) -> (&str, Vec<String>) {
     match (csharp_type.find('<'), csharp_type.rfind('>')) {
@@ -659,21 +678,12 @@ impl<'a> ExampleGenerator<'a> {
 
     /// `StringTrimExample`: the type's name, the member's name, then `Example`.
     fn class_name(&self, label: &str) -> String {
-        let type_name = self.ecma_type.name.split('`').next().unwrap_or_default();
-        // An explicit interface member is named `System.ICollection<T>.Contains`: keep `Contains`.
-        let mut depth = 0;
-        let mut member_start = 0;
-
-        for (index, character) in label.char_indices() {
-            match character {
-                '<' => depth += 1,
-                '>' => depth -= 1,
-                '.' if depth == 0 => member_start = index + 1,
-                _ => {}
-            }
-        }
-
-        let name = format!("{type_name}{}", &label[member_start..]);
+        // Generic parameters are dropped, and an explicit interface member keeps only the part
+        // after its interface name.
+        let type_name = without_generics(&self.ecma_type.name);
+        let member_name = without_generics(label);
+        let member_name = member_name.rsplit('.').next().unwrap_or_default();
+        let name = format!("{type_name}{member_name}");
         let mut letters: Vec<char> = name
             .chars()
             .filter(|letter| letter.is_alphanumeric())
@@ -2755,7 +2765,7 @@ mod tests {
 
     #[test]
     fn explicit_interface_members_keep_only_their_own_name() {
-        let xml = r#"<Type Name="Dictionary`2" FullName="System.Collections.Generic.Dictionary`2">
+        let xml = r#"<Type Name="Dictionary&lt;TKey,TValue&gt;" FullName="System.Collections.Generic.Dictionary`2">
   <TypeSignature Language="C#" Value="public class Dictionary&lt;TKey,TValue&gt;" />
   <TypeSignature Language="DocId" Value="T:System.Collections.Generic.Dictionary`2" />
   <Members />
