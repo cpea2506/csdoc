@@ -48,6 +48,7 @@ jobs:
         run: |
           echo "$UPSTREAM_SHA" > site/api-docs-rev.txt
           touch site/.nojekyll
+          cp LICENSE THIRD-PARTY-NOTICES.md site/
 
       - uses: actions/configure-pages@v5
 
