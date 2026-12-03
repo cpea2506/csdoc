@@ -5,7 +5,6 @@
 //! measuring text in UTF-16 units, so the results come out in the same order.
 
 use crate::json::{Invalid, Reader};
-use std::fmt::Write as _;
 
 /// A kind of item. The position in `KINDS` is the kind code used in the index; the site
 /// generator writes the same list (`type_code` and `member_code` in `src/render.rs`).
@@ -373,44 +372,6 @@ impl Index {
     }
 }
 
-/// The results as HTML: a list in rustdoc's markup, or a hint when there are none.
-pub fn results_html(results: &[SearchResult]) -> String {
-    if results.is_empty() {
-        return concat!(
-            "<div class=\"search-failed active\">No results :(<br/>Try a shorter query, ",
-            "a dotted path like <code>list.add</code>, or a kind filter such as ",
-            "<code>class:</code>.</div>"
-        )
-        .to_string();
-    }
-
-    let mut html = String::from("<ul class=\"search-results active\">");
-
-    for result in results {
-        let css_class = result.kind.css_class;
-
-        let _ = write!(
-            html,
-            concat!(
-                "<a class=\"result-{css}\" href=\"{href}\"><span class=\"result-name\">",
-                "<span class=\"typename\">{label}</span><div class=\"path\">{path}",
-                "<span class=\"{css}\">{name}</span></div></span>",
-                "<div class=\"desc\">{description}</div></a>"
-            ),
-            css = css_class,
-            href = escape_html(&result.href),
-            label = result.kind.label,
-            path = breakable(&result.path),
-            name = breakable(&result.name),
-            description = escape_html(&result.description),
-        );
-    }
-
-    html.push_str("</ul>");
-
-    html
-}
-
 /// The number shown next to "In Names": `200+` when the list was cut off.
 pub fn count_label(results: &[SearchResult]) -> String {
     if results.len() >= MAX_RESULTS {
@@ -514,28 +475,13 @@ fn length_tiebreak(text: &str) -> f64 {
     f64::from(u32::try_from(utf16_len(text)).unwrap_or(u32::MAX)) / 1000.0
 }
 
-fn escape_html(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-
-    for ch in text.chars() {
-        match ch {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            _ => escaped.push(ch),
-        }
-    }
-
-    escaped
-}
-
-/// Escaped, with a break opportunity after every dot and comma, so long paths wrap at those
-/// points instead of in the middle of a word.
-fn breakable(text: &str) -> String {
-    escape_html(text)
-        .replace('.', ".<wbr>")
-        .replace(',', ",<wbr>")
+/// Cut after every dot and comma, so a long path such as
+/// `System.Collections.Generic.Dictionary<TKey,TValue>` can wrap at those points instead of in
+/// the middle of a word. Each piece comes with whether a line may break after it.
+pub fn wrap_points(text: &str) -> Vec<(&str, bool)> {
+    text.split_inclusive(['.', ','])
+        .map(|piece| (piece, piece.ends_with(['.', ','])))
+        .collect()
 }
 
 #[cfg(test)]
@@ -661,13 +607,21 @@ mod tests {
     }
 
     #[test]
-    fn html_is_escaped_and_paths_can_wrap() {
-        let results = index().search("list", "");
-        let html = results_html(&results);
-
-        assert!(html.contains("List&lt;T&gt;"));
-        assert!(html.contains("System.<wbr>Collections.<wbr>"));
-        assert!(html.contains("<div class=\"desc\">A list &lt;of&gt; things.</div>"));
-        assert!(results_html(&[]).contains("No results :("));
+    fn paths_can_wrap_after_dots_and_commas() {
+        assert_eq!(
+            wrap_points("System.Collections.List<K,V>"),
+            [
+                ("System.", true),
+                ("Collections.", true),
+                ("List<K,", true),
+                ("V>", false)
+            ]
+        );
+        assert_eq!(
+            wrap_points("a..b"),
+            [("a.", true), (".", true), ("b", false)]
+        );
+        assert_eq!(wrap_points("a."), [("a.", true)]);
+        assert_eq!(wrap_points(""), Vec::<(&str, bool)>::new());
     }
 }

@@ -5,7 +5,7 @@
 //! `search.rs`) and show the results.
 
 use crate::dom::{self, document, get, window};
-use crate::search::{Index, count_label, results_html};
+use crate::search::{Index, SearchResult, count_label, wrap_points};
 use js_sys::Function;
 use leptos::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -25,11 +25,36 @@ enum IndexState {
     Unreadable,
 }
 
-/// The two numbers and the list that the results panel shows.
+/// One line of the results, with everything its link shows.
+#[derive(Clone)]
+struct ResultRow {
+    css_class: &'static str,
+    label: &'static str,
+    href: String,
+    path: String,
+    name: String,
+    description: String,
+}
+
+impl From<&SearchResult> for ResultRow {
+    fn from(result: &SearchResult) -> Self {
+        ResultRow {
+            css_class: result.kind.css_class,
+            label: result.kind.label,
+            href: result.href.clone(),
+            path: result.path.clone(),
+            name: result.name.clone(),
+            description: result.description.clone(),
+        }
+    }
+}
+
+/// What the results panel shows: the count in the tab, and the rows (`None` before the
+/// first search).
 #[derive(Clone, Copy)]
 struct Panel {
     count: RwSignal<String>,
-    body: RwSignal<String>,
+    rows: RwSignal<Option<Vec<ResultRow>>>,
 }
 
 thread_local! {
@@ -277,7 +302,9 @@ fn show(index: &Index, query: &str) {
     let panel = panel_in(&output);
 
     panel.count.set(count_label(&results));
-    panel.body.set(results_html(&results));
+    panel
+        .rows
+        .set(Some(results.iter().map(ResultRow::from).collect()));
 
     if let Ok(Some(switcher)) = document().query_selector(".search-switcher") {
         switcher.set_text_content(Some("Search results"));
@@ -323,7 +350,7 @@ fn panel_in(output: &HtmlElement) -> Panel {
 
     let panel = Panel {
         count: RwSignal::new(String::new()),
-        body: RwSignal::new(String::new()),
+        rows: RwSignal::new(None),
     };
 
     // The view must outlive this function, so it is detached from its handle.
@@ -333,8 +360,7 @@ fn panel_in(output: &HtmlElement) -> Panel {
     panel
 }
 
-/// The "In Names (n)" tab and the list below it. The list is HTML text made by
-/// `results_html`, which is faster than building up to 200 rows node by node.
+/// The "In Names (n)" tab and the list below it.
 #[component]
 fn ResultsPanel(panel: Panel) -> impl IntoView {
     view! {
@@ -344,6 +370,61 @@ fn ResultsPanel(panel: Panel) -> impl IntoView {
                 <span class="count">{move || format!("\u{a0}({})\u{a0}", panel.count.get())}</span>
             </button>
         </div>
-        <div id="results" inner_html=move || panel.body.get()></div>
+        <div id="results">{move || panel.rows.get().map(results_list)}</div>
     }
+}
+
+/// The links in rustdoc's markup, or a hint when nothing matched.
+fn results_list(rows: Vec<ResultRow>) -> AnyView {
+    if rows.is_empty() {
+        return view! {
+            <div class="search-failed active">
+                "No results :("<br />
+                "Try a shorter query, a dotted path like "<code>"list.add"</code>
+                ", or a kind filter such as "<code>"class:"</code>"."
+            </div>
+        }
+        .into_any();
+    }
+
+    view! {
+        <ul class="search-results active">
+            {rows.into_iter().map(|row| view! { <ResultLink row /> }).collect_view()}
+        </ul>
+    }
+    .into_any()
+}
+
+/// One result: its kind, the path in front of the name, the name, and the summary.
+#[component]
+fn ResultLink(row: ResultRow) -> impl IntoView {
+    let link_class = format!("result-{}", row.css_class);
+
+    view! {
+        <a class=link_class href=row.href>
+            <span class="result-name">
+                <span class="typename">{row.label}</span>
+                <div class="path">
+                    <WrappableText text=row.path />
+                    <span class=row.css_class>
+                        <WrappableText text=row.name />
+                    </span>
+                </div>
+            </span>
+            <div class="desc">{row.description}</div>
+        </a>
+    }
+}
+
+/// Text that may wrap after each dot and comma (see `wrap_points`).
+#[component]
+fn WrappableText(text: String) -> impl IntoView {
+    wrap_points(&text)
+        .into_iter()
+        .map(|(piece, can_break)| {
+            let piece = piece.to_string();
+
+            view! { {piece}{can_break.then(|| view! { <wbr /> })} }
+        })
+        .collect_view()
 }

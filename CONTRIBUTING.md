@@ -57,7 +57,8 @@ The runner compiles each block, runs it twice on this machine (second pass in re
 The search, the namespace sidebar and the "copy path" button run in the browser as WebAssembly, written in Rust with Leptos.
 
 - Size matters, because the code is downloaded on every first visit. `[profile.wasm-release]` in `Cargo.toml` is tuned for small size and is separate from `release`, which stays tuned for generating the site quickly. The index and the sidebar lists are read with a small purpose-built JSON reader (`web/src/json.rs`) instead of a general library, which saved about a third of the file.
-- `cargo xtask web --keep-names` keeps function names in the output, so you can see which code makes the file big.
+- `cargo xtask web --keep-names` keeps function names in the output, so you can see which code makes the file big (analyze the build before `wasm-opt`, because it merges identical functions and the names stop matching).
+- `wasm-opt` is limited to the WebAssembly features the Rust compiler uses (`FEATURES` in `xtask/src/main.rs`). With every feature on, binaryen wrote an encoding that browsers cannot load, so the result is also validated against the standard feature set.
 - The search ranking is plain Rust with no browser code (`web/src/search.rs`), tested by `cargo test -p csdoc-web`.
 - Pages opened from disk (`file://`) cannot fetch a `.wasm` file, so the start-up script loads the same code from a base64 copy (`csdoc-web-*-bytes.js`) in that case only. Over `http(s)` that file is never downloaded.
 

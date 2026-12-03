@@ -24,7 +24,7 @@ csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dot
    cargo run --release
    ```
 
-   `cargo xtask web` compiles the Rust code in `web/` to WebAssembly. It only needs to run again when that code changes. If `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)) is installed, it also makes the file smaller.
+   `cargo xtask web` compiles the Rust code in `web/` to WebAssembly and shrinks it with [binaryen](https://github.com/WebAssembly/binaryen)'s `wasm-opt`, which is built from source as a normal dependency (the first run takes a few minutes; nothing has to be installed). It only needs to run again when the code in `web/` changes.
 
    This fetches `dotnet-api-docs` into `~/.cache/csdoc/` (first run only) and writes the site to `target/doc`.
 

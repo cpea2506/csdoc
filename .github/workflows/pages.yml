@@ -45,9 +45,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       # The site generator embeds this, so it has to be built before anything compiles it.
-      # wasm-opt is not installed here on purpose: the checks of the browser code were made
-      # without it, and it would change the file that is deployed. Install binaryen and
-      # re-run those checks before adding it.
+      # This also shrinks the WebAssembly with binaryen, which is compiled from source (several
+      # minutes the first time; the Rust cache keeps it after that).
       - name: Build the browser code
         run: cargo xtask web
 

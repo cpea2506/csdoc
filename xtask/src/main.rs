@@ -9,9 +9,10 @@
 //! - `csdoc_web_bytes.js`: the same WebAssembly as base64, for pages opened from disk
 //!   (`file://`), where browsers refuse to fetch a `.wasm` file.
 //!
-//! wasm-bindgen is used as a library (`wasm-bindgen-cli-support`), so no separate command line
-//! tool has to be installed or kept at a matching version. `wasm-opt` (from binaryen) makes the
-//! file smaller and is used when it is on `PATH`.
+//! wasm-bindgen is used as a library (`wasm-bindgen-cli-support`), and so is binaryen's
+//! `wasm-opt` (the `wasm-opt` crate, which compiles binaryen from source), so no command line
+//! tool has to be installed or kept at a matching version, and every machine gets the same
+//! output.
 //!
 //! `cargo xtask web --keep-names` keeps the function names in the WebAssembly, to find out
 //! which code makes the file big.
@@ -20,6 +21,23 @@ use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use wasm_opt::Feature;
+
+/// The WebAssembly features the Rust compiler uses for `wasm32-unknown-unknown` (they are
+/// listed in the `target_features` section of its output).
+///
+/// binaryen is only allowed these. With every feature switched on it wrote an encoding for a
+/// proposal (`compact-imports`) that browsers cannot load yet.
+const FEATURES: [Feature; 8] = [
+    Feature::BulkMemory,
+    Feature::BulkMemoryOpt,
+    Feature::CallIndirectOverlong,
+    Feature::Multivalue,
+    Feature::MutableGlobals,
+    Feature::ReferenceTypes,
+    Feature::SignExt,
+    Feature::TruncSat,
+];
 
 const PACKAGE: &str = "csdoc-web";
 const WASM_NAME: &str = "csdoc_web";
@@ -93,7 +111,7 @@ fn build_web(keep_names: bool) -> Result<()> {
     generate_glue(&compiled, &dist, keep_names)?;
 
     let wasm_path = dist.join(format!("{WASM_NAME}_bg.wasm"));
-    optimize(&wasm_path)?;
+    optimize(&wasm_path, keep_names)?;
 
     let glue_path = dist.join(format!("{WASM_NAME}.js"));
     let glue = std::fs::read_to_string(&glue_path)?;
@@ -151,30 +169,40 @@ fn generate_glue(compiled: &Path, dist: &Path, keep_names: bool) -> Result<()> {
     Ok(())
 }
 
-/// Shrink the file with `wasm-opt` if it is installed; otherwise keep it as it is.
-fn optimize(wasm_path: &Path) -> Result<()> {
-    let wasm_opt = std::env::var("WASM_OPT").unwrap_or_else(|_| "wasm-opt".into());
+/// Make the file as small as binaryen can (`wasm-opt -Oz`).
+fn optimize(wasm_path: &Path, keep_names: bool) -> Result<()> {
+    let before = std::fs::metadata(wasm_path)?.len();
     let optimized = wasm_path.with_extension("opt.wasm");
-    let result = Command::new(&wasm_opt)
-        // Smallest size; allow every feature the compiler may have used.
-        .args(["-Oz", "--all-features"])
-        .arg(wasm_path)
-        .arg("-o")
-        .arg(&optimized)
-        .status();
+    let mut options = wasm_opt::OptimizationOptions::new_optimize_for_size_aggressively();
 
-    match result {
-        Ok(status) if status.success() => {
-            std::fs::rename(&optimized, wasm_path)?;
-        }
-        Ok(status) => bail!("{wasm_opt} failed ({status})"),
-        Err(_) => eprintln!(
-            "note: {wasm_opt} was not found, so the WebAssembly is not size-optimized. \
-             Install binaryen to make it smaller."
-        ),
+    options.mvp_features_only();
+
+    for feature in FEATURES {
+        options.enable_feature(feature);
     }
 
-    Ok(())
+    options.debug_info(keep_names);
+    options
+        .run(wasm_path, &optimized)
+        .context("running wasm-opt")?;
+    std::fs::rename(&optimized, wasm_path)?;
+
+    let after = std::fs::metadata(wasm_path)?.len();
+
+    println!("wasm-opt: {before} -> {after} bytes");
+
+    check_loadable(wasm_path)
+}
+
+/// Check the file against the features every current browser supports. A file that fails this
+/// would break the search and the sidebar for every visitor.
+fn check_loadable(wasm_path: &Path) -> Result<()> {
+    let bytes = std::fs::read(wasm_path)?;
+
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::default())
+        .validate_all(&bytes)
+        .map(|_| ())
+        .context("the optimized WebAssembly is not valid standard WebAssembly")
 }
 
 /// Print each output file's size, raw and gzip-compressed (what a browser downloads).
