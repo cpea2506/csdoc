@@ -14,29 +14,35 @@ csdoc reads Microsoft's official API reference source, [`dotnet/dotnet-api-docs`
 ## Usage
 
 ```powershell
-cargo build --release
-.\target\release\csdoc.exe fetch                  # sparse clone (xml/ + snippets/csharp/, ~750 MB, ~1 min)
-.\target\release\csdoc.exe build --check-links    # generate target/doc (~2 s)
-.\target\release\csdoc.exe serve                  # http://localhost:8080/System/index.html
+cargo run --release       # fetches dotnet-api-docs (first run ~1 min, ~750 MB) and writes target/doc
 ```
 
-Options:
+There are no arguments; configure with environment variables:
 
-| Command           | Option                       | Meaning                                                               |
-| ----------------- | ---------------------------- | --------------------------------------------------------------------- |
-| `build`           | `--framework net-9.0`        | any moniker in `xml/FrameworksIndex`                                  |
-| `build`           | `--ns "System.Collections*"` | only some namespaces                                                  |
-| `build`           | `--out DIR`                  | output folder (default `target/doc`)                                  |
-| `build`           | `--open`                     | serve and open the browser afterwards                                 |
-| `fetch` / `build` | `--repo DIR`                 | checkout location (default `~/.cache/csdoc/dotnet-api-docs`)          |
-| `serve`           | `--port N`, `--no-open`      | serve `--out` on localhost (default port 8080)                        |
-| `check-links`     | `--out DIR`                  | check the local links of an existing site; exits 1 when any is broken |
+| Variable          | Default                                | Meaning                                                     |
+| ----------------- | -------------------------------------- | ----------------------------------------------------------- |
+| `CSDOC_REPO`      | fetched into `~/.cache/csdoc/`         | use this existing dotnet-api-docs checkout, skip the fetch  |
+| `CSDOC_FRAMEWORK` | `net-10.0`                             | any moniker in `xml/FrameworksIndex`                        |
+| `CSDOC_OUT`       | `target/doc`                           | output folder                                               |
+| `CSDOC_NS`        | all                                    | only some namespaces, e.g. `System.Collections*`            |
+
+Preview locally with any static server, e.g. `python -m http.server -d target/doc`, then open `/System/index.html`.
+
+## Publishing
+
+`.github/workflows/pages.yml` builds the site and deploys it to GitHub Pages:
+
+- on every push to `main`;
+- every 6 hours, but only when `dotnet/dotnet-api-docs` has new commits since the last deploy (the deployed site records its source commit in `api-docs-rev.txt`);
+- on demand from the Actions tab.
+
+One-time setup: **Settings → Pages → Source: GitHub Actions**.
 
 ## Layout
 
 | File                                               | Role                                                                                                                       |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.rs`                                      | command line: `fetch`, `build`, `serve`, `check-links`                                                                     |
+| `src/main.rs`                                      | entry point: fetch (unless `CSDOC_REPO`), build, report links                                                              |
 | `src/fetch.rs`                                     | git sparse clone/update (curl + tar fallback)                                                                              |
 | `src/frameworks.rs`                                | `FrameworksIndex/<moniker>.xml` → namespaces, types, members                                                               |
 | `src/ecma.rs`, `src/kind.rs`                       | ECMA type XML → signatures, base, interfaces, docs, members; type and member kinds                                         |
@@ -46,7 +52,7 @@ Options:
 | `src/assets.rs`                                    | finds and copies rustdoc's `static.files` from the toolchain (override: `CSDOC_RUSTDOC_STATIC`)                            |
 | `src/render.rs`                                    | pass 2: every page in rustdoc's DOM, `search.index/root.js`, `csdoc-items.js`                                              |
 | `src/examples.rs`                                  | generated examples for items without an official one                                                                       |
-| `src/serve.rs`, `src/linkcheck.rs`                 | static preview server; local link checker                                                                                  |
+| `src/linkcheck.rs`                                 | local link checker (report only)                                                                                           |
 | `static/`                                          | csdoc's small additions: `csdoc-search.js` (loaded by rustdoc's main.js), `csdoc-loader.js`, `csdoc.js`, `csdoc.css`, logo |
 
 API documentation content is © .NET Foundation and contributors (CC BY 4.0 / MIT), from dotnet/dotnet-api-docs.

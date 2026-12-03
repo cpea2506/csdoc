@@ -16,74 +16,30 @@ mod kind;
 mod linkcheck;
 mod model;
 mod render;
-mod serve;
 mod sig;
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-#[derive(Parser)]
-#[command(
-    name = "csdoc",
-    version,
-    about = "rustdoc-style docs for the .NET base class library"
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Cmd,
-}
-
-#[derive(Subcommand)]
-enum Cmd {
-    /// Download or update dotnet/dotnet-api-docs (xml/ and snippets/csharp/ only).
-    Fetch {
-        /// Where to keep the checkout [default: ~/.cache/csdoc/dotnet-api-docs]
-        #[arg(long)]
-        repo: Option<PathBuf>,
-    },
-    /// Generate the HTML site.
-    Build {
-        #[arg(long)]
-        repo: Option<PathBuf>,
-        /// Framework moniker from xml/FrameworksIndex (net-10.0, net-9.0, net-8.0, …)
-        #[arg(long, default_value = "net-10.0")]
-        framework: String,
-        /// Output directory
-        #[arg(long, default_value = "target/doc")]
-        out: PathBuf,
-        /// Only include namespaces matching this pattern (trailing * allowed), e.g. "System.Collections*"
-        #[arg(long)]
-        ns: Option<String>,
-        /// Verify all local links after building
-        #[arg(long)]
-        check_links: bool,
-        /// Open the result in a browser via a local server
-        #[arg(long)]
-        open: bool,
-    },
-    /// Serve the generated site on localhost.
-    Serve {
-        #[arg(long, default_value = "target/doc")]
-        out: PathBuf,
-        #[arg(long, default_value_t = 8080)]
-        port: u16,
-        /// Do not open a browser
-        #[arg(long)]
-        no_open: bool,
-    },
-    /// Check local links in an already generated site.
-    CheckLinks {
-        #[arg(long, default_value = "target/doc")]
-        out: PathBuf,
-    },
-}
-
+/// Everything is configured through environment variables; there are no arguments.
+///
+/// | Variable          | Default                          | Meaning                                  |
+/// | ----------------- | -------------------------------- | ---------------------------------------- |
+/// | `CSDOC_REPO`      | fetched to `~/.cache/csdoc/...`  | use this dotnet-api-docs checkout as is  |
+/// | `CSDOC_FRAMEWORK` | `net-10.0`                       | moniker from `xml/FrameworksIndex`       |
+/// | `CSDOC_OUT`       | `target/doc`                     | output directory                         |
+/// | `CSDOC_NS`        | all                              | only namespaces matching, e.g. `System*` |
 fn main() -> Result<()> {
-    match Cli::parse().command {
-        Cmd::Fetch { repo } => {
-            let repo = repo.unwrap_or_else(fetch::default_repo_dir);
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let framework = env("CSDOC_FRAMEWORK").unwrap_or_else(|| "net-10.0".into());
+    let out = PathBuf::from(env("CSDOC_OUT").unwrap_or_else(|| "target/doc".into()));
+    let ns = env("CSDOC_NS");
+
+    let repo = match env("CSDOC_REPO") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let repo = fetch::default_repo_dir();
             let t = Instant::now();
             fetch::fetch(&repo)?;
             println!(
@@ -92,41 +48,21 @@ fn main() -> Result<()> {
                 t.elapsed().as_secs_f64(),
                 fetch::revision(&repo).unwrap_or_default()
             );
+            repo
         }
-        Cmd::Build {
-            repo,
-            framework,
-            out,
-            ns,
-            check_links,
-            open,
-        } => {
-            let repo = repo.unwrap_or_else(fetch::default_repo_dir);
-            build(&repo, &framework, &out, ns.as_deref(), check_links)?;
-            if open {
-                serve::serve(&out, 8080, true)?;
-            }
-        }
-        Cmd::Serve { out, port, no_open } => serve::serve(&out, port, !no_open)?,
-        Cmd::CheckLinks { out } => {
-            if !report_links(&out) {
-                std::process::exit(1);
-            }
-        }
-    }
+    };
+    build(&repo, &framework, &out, ns.as_deref())?;
+    report_links(&out);
     Ok(())
 }
 
-fn build(
-    repo: &std::path::Path,
-    framework: &str,
-    out: &std::path::Path,
-    ns: Option<&str>,
-    check_links: bool,
-) -> Result<()> {
+fn build(repo: &Path, framework: &str, out: &Path, ns: Option<&str>) -> Result<()> {
     let xml = repo.join("xml");
     if !xml.is_dir() {
-        bail!("{} not found. Run `csdoc fetch` first.", xml.display());
+        bail!(
+            "{} not found; CSDOC_REPO must be a dotnet-api-docs checkout",
+            xml.display()
+        );
     }
     let start = Instant::now();
     let fw = frameworks::Framework::load(&xml, framework)?;
@@ -185,14 +121,11 @@ fn build(
         start.elapsed().as_secs_f64(),
         out.join("System").join("index.html").display()
     );
-
-    if check_links && !report_links(out) {
-        bail!("broken links found");
-    }
     Ok(())
 }
 
-fn report_links(out: &std::path::Path) -> bool {
+/// Print a local link check of the generated site (informational; never fails the build).
+fn report_links(out: &Path) {
     let t = Instant::now();
     let r = linkcheck::check(out);
     println!(
@@ -208,5 +141,4 @@ fn report_links(out: &std::path::Path) -> bool {
             file.strip_prefix(out).unwrap_or(file).display()
         );
     }
-    r.broken.is_empty()
 }
