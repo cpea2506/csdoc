@@ -660,7 +660,20 @@ impl<'a> ExampleGenerator<'a> {
     /// `StringTrimExample`: the type's name, the member's name, then `Example`.
     fn class_name(&self, label: &str) -> String {
         let type_name = self.ecma_type.name.split('`').next().unwrap_or_default();
-        let name = format!("{type_name}{label}");
+        // An explicit interface member is named `System.ICollection<T>.Contains`: keep `Contains`.
+        let mut depth = 0;
+        let mut member_start = 0;
+
+        for (index, character) in label.char_indices() {
+            match character {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                '.' if depth == 0 => member_start = index + 1,
+                _ => {}
+            }
+        }
+
+        let name = format!("{type_name}{}", &label[member_start..]);
         let mut letters: Vec<char> = name
             .chars()
             .filter(|letter| letter.is_alphanumeric())
@@ -2738,6 +2751,32 @@ mod tests {
                 .unwrap(),
             "using System;\nusing System.Text.Json.Serialization;\n\nnamespace Examples;\n\npublic class JsonPropertyNameAttributeExample\n{\n    public static void Main()\n    {\n        foreach (var attribute in typeof(Person).GetProperty(\"Name\")!.GetCustomAttributes(false))\n        {\n            Console.WriteLine(attribute.GetType().Name);\n        }\n    }\n}\n\nclass Person\n{\n    [JsonPropertyName(\"name\")]\n    public string Name { get; set; }\n}"
         );
+    }
+
+    #[test]
+    fn explicit_interface_members_keep_only_their_own_name() {
+        let xml = r#"<Type Name="Dictionary`2" FullName="System.Collections.Generic.Dictionary`2">
+  <TypeSignature Language="C#" Value="public class Dictionary&lt;TKey,TValue&gt;" />
+  <TypeSignature Language="DocId" Value="T:System.Collections.Generic.Dictionary`2" />
+  <Members />
+</Type>"#;
+        let ecma_type = crate::ecma::parse_type(
+            xml,
+            "net-10.0",
+            "System.Collections.Generic",
+            &Default::default(),
+        )
+        .unwrap();
+        let model = test_model(&[]);
+        let generator = ExampleGenerator::new(&model, &ecma_type);
+
+        assert_eq!(
+            generator.class_name(
+                "System.Collections.Generic.ICollection<System.Collections.Generic.KeyValuePair<TKey,TValue>>.Contains"
+            ),
+            "DictionaryContainsExample"
+        );
+        assert_eq!(generator.class_name("Add"), "DictionaryAddExample");
     }
 
     #[test]
