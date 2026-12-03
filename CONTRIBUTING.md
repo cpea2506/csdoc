@@ -11,6 +11,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 `cargo xtask web` builds the browser code that the site generator embeds, so it has to run first (and again after any change under `web/`). It needs the WebAssembly target: `rustup target add wasm32-unknown-unknown`.
 
+`tests.yml` runs the same commands on every push to `main` and on every pull request. It also checks the C# example runner (`dotnet build -warnaserror` and `dotnet format --verify-no-changes`, both in `tools/example-runner`).
+
 ## Note: content comes from Microsoft
 
 csdoc adds no hand-written prose. If a description or example is wrong, fix it upstream in [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dotnet-api-docs); the site picks it up on the next rebuild. Changes here should be about how things are rendered.
@@ -50,7 +52,7 @@ The runner compiles each block, runs it twice on this machine (second pass in re
 | `xtask/`                                           | `cargo xtask web`: builds `web/` and writes `web/dist/` (not committed)    |
 | `src/web_assets.rs`, `build.rs`                    | embed `web/dist/` in the program, with hashed file names; fail early if it is missing |
 | `static/`                                          | csdoc's CSS, logo, and a placeholder script that rustdoc's search settings point to |
-| `.github/workflows/`                               | `pages.yml` builds and deploys; `upstream.yml` polls dotnet-api-docs       |
+| `.github/workflows/`                               | `tests.yml` runs the checks; `pages.yml` builds and deploys; `upstream.yml` polls dotnet-api-docs |
 
 ## Browser code
 

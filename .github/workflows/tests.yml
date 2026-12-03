@@ -1,0 +1,80 @@
+name: Tests
+
+# Runs the checks from CONTRIBUTING.md on every push to main and on every pull request, so a
+# problem shows up before it can be deployed (pages.yml deploys on every push to main).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes an older, still running check pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (format, lint, tests)
+    runs-on: ubuntu-latest
+    # The first run compiles Leptos and binaryen from scratch, which takes a long time. After
+    # that the Rust cache makes it much shorter.
+    timeout-minutes: 60
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      # clippy and rustfmt are the checks themselves. The wasm32 target is for the browser code
+      # (the `web` crate), and rust-docs is rustdoc's front end, which the site generator reads.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt, rust-docs
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@v2
+
+      # The site generator embeds the browser code, so every cargo command below needs it built
+      # first. This also checks that the WebAssembly is valid (see check_loadable in xtask).
+      - name: Build the browser code
+        run: cargo xtask web
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Lint the site generator and the tools
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # The browser code only makes sense for WebAssembly, so it is linted for that target too.
+      - name: Lint the browser code for WebAssembly
+        run: cargo clippy --package csdoc-web --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Run the tests
+        run: cargo test --workspace
+
+  example-runner:
+    name: C# example runner (build, format)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/example-runner
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build without warnings
+        run: dotnet build --no-incremental -warnaserror
+
+      # The style (including the brace layout) is in tools/example-runner/.editorconfig.
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --severity info
