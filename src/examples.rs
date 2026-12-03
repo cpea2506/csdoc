@@ -547,6 +547,8 @@ impl<'a> Gen<'a> {
                     "@\"\\d+\"".into()
                 } else if lname == "json" {
                     "\"{\\\"name\\\":\\\"Alice\\\"}\"".into()
+                } else if lname == "culturename" || lname == "culture" {
+                    "\"en-US\"".into()
                 } else if lname.starts_with("host") {
                     "\"localhost\"".into()
                 } else if lname.contains("path") || lname.contains("file") {
@@ -1433,6 +1435,14 @@ impl<'a> Gen<'a> {
 
     pub fn member_example(&self, m: &EcmaMember) -> Option<String> {
         self.used_ns.borrow_mut().clear();
+        // An attribute's constructor is used by applying it; its other members are only read
+        // back through reflection, which is not how anyone uses them day to day.
+        if self.attribute_short_name().is_some() && !m.signature.contains("static ") {
+            return match m.kind {
+                MemberKind::Constructor => self.attribute_example(Some(m)),
+                _ => None,
+            };
+        }
         let b = self.member_builder(m, None)?;
         Some(self.done(b))
     }
@@ -1630,6 +1640,10 @@ impl<'a> Gen<'a> {
     /// Edge-case examples for a member: (caption, code).
     pub fn member_edge_examples(&self, m: &EcmaMember) -> Vec<(String, String)> {
         let mut out = Vec::new();
+        if self.attribute_short_name().is_some() {
+            // Bad attribute arguments fail at compile time, not with a catchable exception.
+            return out;
+        }
         for e in self.edge_plans(m) {
             self.used_ns.borrow_mut().clear();
             self.seed
@@ -1674,50 +1688,108 @@ impl<'a> Gen<'a> {
             })
     }
 
-    /// Attributes are applied, not constructed: `[JsonPropertyName("name")]` on a property,
-    /// on the first target its `[AttributeUsage]` allows (none declared means all).
-    fn attribute_example(&self) -> Option<String> {
+    /// `GeneratedRegex` for `GeneratedRegexAttribute`, when the type is an attribute class.
+    fn attribute_short_name(&self) -> Option<String> {
         let name = self.type_cs();
         let short = name.strip_suffix("Attribute").filter(|s| !s.is_empty())?;
-        if self.et.kind != TypeKind::Class
-            || short.contains('<')
-            || self.et.signature.contains("abstract ")
-            || self.et.signature.contains("static ")
-        {
-            return None;
-        }
+        // `XAttribute` is an XML node, not an attribute: follow the base types to
+        // `System.Attribute`. A base outside the model is judged by its name.
+        let mut base = self.et.base.clone();
+        let derives = loop {
+            match base.as_deref() {
+                Some("System.Attribute") => break true,
+                Some(b) => match self.model.by_docid.get(b) {
+                    Some(&i) => base = self.model.types[i].base.clone(),
+                    None => break b.ends_with("Attribute"),
+                },
+                None => break false,
+            }
+        };
+        let usable = derives
+            && self.et.kind == TypeKind::Class
+            && !short.contains('<')
+            && !self.et.signature.contains("abstract ")
+            && !self.et.signature.contains("static ");
+        usable.then(|| short.to_string())
+    }
+
+    /// Attributes are applied, not constructed: `[JsonPropertyName("name")]` on a property.
+    /// Uses `ctor`'s arguments, or the most readable public constructor. Attributes with one
+    /// idiomatic use (`[GeneratedRegex]` on a partial property, `[Flags]` on a flags enum...)
+    /// get that; the rest go on the first target their `[AttributeUsage]` allows.
+    fn attribute_example(&self, ctor: Option<&EcmaMember>) -> Option<String> {
+        let short = self.attribute_short_name()?;
+        let short = short.as_str();
         let mut b = Builder::default();
+        // Only public constructors can be applied; protected ones are for derived attributes.
+        let ctors: Vec<&EcmaMember> = match ctor {
+            Some(m) => vec![m],
+            None => self.et.members.iter().collect(),
+        }
+        .into_iter()
+        .filter(|m| m.kind == MemberKind::Constructor && m.signature.starts_with("public"))
+        .collect();
         // Attribute arguments must be constants: literals, enum members or `typeof`.
-        let args = self
-            .et
-            .members
-            .iter()
-            .filter(|m| m.kind == MemberKind::Constructor && m.signature.starts_with("public"))
+        let args = ctors
+            .into_iter()
             .filter_map(|m| {
                 m.param_types
                     .iter()
                     .zip(&m.param_names)
                     .map(|(full, pname)| {
                         let cs = self.cs_type(full, &m.signature);
-                        let v = match (pname.as_str(), short) {
-                            ("message", s) if s.starts_with("Obsolete") => {
+                        let known: String = match (short, pname.as_str()) {
+                            (s, "message") if s.starts_with("Obsolete") => {
                                 "\"Use the new API instead.\"".into()
                             }
-                            ("message", "RequiresUnreferencedCode" | "RequiresDynamicCode") => {
+                            ("RequiresUnreferencedCode" | "RequiresDynamicCode", "message") => {
                                 "\"Uses reflection to read properties.\"".into()
                             }
-                            ("message", "RequiresAssemblyFiles") => {
+                            ("RequiresAssemblyFiles", "message") => {
                                 "\"Reads Assembly.Location.\"".into()
                             }
-                            ("message", "RequiresPreviewFeatures") => {
+                            ("RequiresPreviewFeatures", "message") => {
                                 "\"This API is in preview.\"".into()
                             }
-                            ("message", "UnsupportedOSPlatform") => {
+                            ("UnsupportedOSPlatform", "message") => {
                                 "\"Not available on this platform.\"".into()
                             }
-                            _ => self.value(&cs, Some(full), pname, &mut b)?,
+                            ("LibraryImport", "libraryName") | ("DllImport", "dllName") => {
+                                "\"libc\"".into()
+                            }
+                            ("JsonSerializable", "type") => "typeof(Person)".into(),
+                            ("JsonConverter", "converterType") => {
+                                "typeof(JsonStringEnumConverter)".into()
+                            }
+                            ("GeneratedRegex", "matchTimeoutMilliseconds") => "1000".into(),
+                            ("Conditional", "conditionString") => "\"DEBUG\"".into(),
+                            ("DebuggerDisplay", "value") => "\"{Name}\"".into(),
+                            ("InternalsVisibleTo", "assemblyName") => "\"MyApp.Tests\"".into(),
+                            ("AttributeUsage", "validOn") => "AttributeTargets.Class".into(),
+                            ("CallerArgumentExpression", "parameterName") => "\"condition\"".into(),
+                            ("MethodImpl", "methodImplOptions") => {
+                                "MethodImplOptions.AggressiveInlining".into()
+                            }
+                            ("JsonDerivedType", "derivedType") => "typeof(Dog)".into(),
+                            ("JsonDerivedType", "typeDiscriminator") => "\"dog\"".into(),
+                            ("MemberNotNull", "member") => "nameof(Name)".into(),
+                            ("StringSyntax", "syntax") => "StringSyntaxAttribute.Regex".into(),
+                            ("JSImport", "functionName") => "\"globalThis.console.log\"".into(),
+                            ("Experimental", "diagnosticId") => "\"MYLIB001\"".into(),
+                            (_, "category") if short.contains("SuppressMessage") => {
+                                "\"Trimming\"".into()
+                            }
+                            (_, "checkId") if short.contains("SuppressMessage") => {
+                                "\"IL2026:RequiresUnreferencedCode\"".into()
+                            }
+                            _ => String::new(),
                         };
-                        let constant = v.starts_with(['"', '\'', '-'])
+                        if !known.is_empty() {
+                            // Hand-picked, so already a valid attribute argument.
+                            return Some(known);
+                        }
+                        let v = self.value(&cs, Some(full), pname, &mut b)?;
+                        let constant = v.starts_with(['"', '\'', '-', '@'])
                             || v.starts_with(|c: char| c.is_ascii_digit())
                             || v == "true"
                             || v == "false"
@@ -1734,6 +1806,88 @@ impl<'a> Gen<'a> {
         } else {
             format!("[{short}({})]", args.join(", "))
         };
+        let code = match short {
+            "GeneratedRegex" => format!(
+                "Console.WriteLine(Patterns.Digits.IsMatch(\"Order 42\"));\n\npartial class Patterns\n{{\n    {attr}\n    internal static partial Regex Digits {{ get; }}\n}}"
+            ),
+            "LibraryImport" => format!(
+                "Console.WriteLine(Native.getpid());\n\npartial class Native\n{{\n    {attr}\n    internal static partial int getpid();\n}}"
+            ),
+            "DllImport" => format!(
+                "Console.WriteLine(Native.getpid());\n\nstatic class Native\n{{\n    {attr}\n    internal static extern int getpid();\n}}"
+            ),
+            "JsonSerializable" => {
+                b.usings.insert("System.Text.Json");
+                format!(
+                    "var json = JsonSerializer.Serialize(new Person(\"Alice\"), AppJsonContext.Default.Person);\nConsole.WriteLine(json);\n\nrecord Person(string Name);\n\n{attr}\npartial class AppJsonContext : JsonSerializerContext\n{{\n}}"
+                )
+            }
+            "JsonConverter" => {
+                format!("class Order\n{{\n    {attr}\n    public DayOfWeek Day {{ get; set; }}\n}}")
+            }
+            "Conditional" => format!(
+                "Log(\"Starting\");\n\n{attr}\nstatic void Log(string message) => Console.WriteLine(message);"
+            ),
+            "CallerMemberName" | "CallerFilePath" => format!(
+                "Log(\"Saved\");\n\nstatic void Log(string message, {attr} string source = \"\")\n    => Console.WriteLine($\"{{source}}: {{message}}\");"
+            ),
+            "CallerLineNumber" => format!(
+                "Log(\"Saved\");\n\nstatic void Log(string message, {attr} int line = 0)\n    => Console.WriteLine($\"line {{line}}: {{message}}\");"
+            ),
+            "CallerArgumentExpression" => format!(
+                "Check(1 + 1 == 3);\n\nstatic void Check(bool condition, {attr} string expression = \"\")\n{{\n    if (!condition)\n    {{\n        Console.WriteLine($\"Failed: {{expression}}\");\n    }}\n}}"
+            ),
+            "Flags" => format!(
+                "var access = Permissions.Read | Permissions.Write;\nConsole.WriteLine(access);\n\n{attr}\nenum Permissions\n{{\n    None = 0,\n    Read = 1,\n    Write = 2,\n    Execute = 4,\n}}"
+            ),
+            "NotNullWhen" | "MaybeNullWhen" => {
+                let ty = if short == "NotNullWhen" {
+                    "string?"
+                } else {
+                    "string"
+                };
+                format!(
+                    "if (TryFind(\"Alice\", out var name))\n{{\n    Console.WriteLine(name.Length);\n}}\n\nstatic bool TryFind(string key, {attr} out {ty} value)\n{{\n    value = key == \"Alice\" ? \"Alice Smith\" : null;\n    return value != null;\n}}"
+                )
+            }
+            "MemberNotNull" => format!(
+                "class Person\n{{\n    public string? Name {{ get; private set; }}\n\n    {attr}\n    public void Load() => Name = \"Alice\";\n}}"
+            ),
+            "JsonDerivedType" => format!(
+                "{attr}\nclass Animal\n{{\n    public string Name {{ get; set; }}\n}}\n\nclass Dog : Animal\n{{\n}}"
+            ),
+            "StringSyntax" => {
+                b.usings.insert("System.Text.RegularExpressions");
+                format!(
+                    "Console.WriteLine(IsMatch(\"Order 42\", @\"\\d+\"));\n\nstatic bool IsMatch(string input, {attr} string pattern)\n    => Regex.IsMatch(input, pattern);"
+                )
+            }
+            "JSImport" => format!(
+                "partial class Interop\n{{\n    {attr}\n    internal static partial void Log(string message);\n}}"
+            ),
+            "JSExport" => format!(
+                "partial class Interop\n{{\n    {attr}\n    internal static string Greet(string name) => $\"Hello, {{name}}!\";\n}}"
+            ),
+            "ThreadStatic" => format!(
+                "class RequestContext\n{{\n    {attr}\n    private static int requestCount;\n}}"
+            ),
+            "AttributeUsage" => {
+                format!("{attr}\nclass AuditAttribute : Attribute\n{{\n}}")
+            }
+            "DebuggerDisplay" => {
+                format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
+            }
+            "ModuleInitializer" => format!(
+                "static class Startup\n{{\n    {attr}\n    internal static void Init() => Console.WriteLine(\"Loaded\");\n}}"
+            ),
+            _ => self.attribute_on_target(&attr)?,
+        };
+        b.lines.push(code);
+        Some(self.done(b))
+    }
+
+    /// `attr` on the first target its `[AttributeUsage]` allows (none declared means all).
+    fn attribute_on_target(&self, attr: &str) -> Option<String> {
         let usage = self
             .et
             .attribute_usage
@@ -1743,7 +1897,7 @@ impl<'a> Gen<'a> {
             usage.contains("AttributeTargets.All")
                 || usage.contains(&format!("AttributeTargets.{t}"))
         };
-        let code = if allows("Property") {
+        Some(if allows("Property") {
             format!("class Person\n{{\n    {attr}\n    public string Name {{ get; set; }}\n}}")
         } else if allows("Method") {
             format!(
@@ -1751,6 +1905,8 @@ impl<'a> Gen<'a> {
             )
         } else if allows("Class") {
             format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
+        } else if allows("Constructor") {
+            format!("class Person\n{{\n    {attr}\n    public Person()\n    {{\n    }}\n}}")
         } else if allows("Field") {
             format!("class Counter\n{{\n    {attr}\n    private int count;\n}}")
         } else if allows("Parameter") {
@@ -1763,13 +1919,24 @@ impl<'a> Gen<'a> {
             format!("{attr}\nstruct Point\n{{\n    public int X;\n    public int Y;\n}}")
         } else if allows("Interface") {
             format!("{attr}\ninterface IShape\n{{\n    double Area();\n}}")
+        } else if allows("Delegate") {
+            format!("{attr}\ndelegate int Callback(int value);")
+        } else if allows("ReturnValue") {
+            format!(
+                "class Parser\n{{\n    [return: {}\n    public string Parse(string text) => text;\n}}",
+                &attr[1..]
+            )
+        } else if allows("Event") {
+            format!("class Button\n{{\n    {attr}\n    public event EventHandler Clicked;\n}}")
+        } else if allows("GenericParameter") {
+            format!("class Box<{attr} T>\n{{\n}}")
         } else if allows("Assembly") {
             format!("[assembly: {}", &attr[1..])
+        } else if allows("Module") {
+            format!("[module: {}", &attr[1..])
         } else {
             return None;
-        };
-        b.lines.push(code);
-        Some(self.done(b))
+        })
     }
 
     pub fn type_example(&self) -> Option<String> {
@@ -1839,8 +2006,8 @@ impl<'a> Gen<'a> {
                 Some(self.done(b))
             }
             _ => {
-                if let Some(code) = self.attribute_example() {
-                    return Some(code);
+                if self.attribute_short_name().is_some() {
+                    return self.attribute_example(None);
                 }
                 let is_static_class = self.et.signature.contains("static class");
                 let is_exception = simple.ends_with("Exception")
@@ -2265,5 +2432,50 @@ mod tests {
             .member_example(&et.members[0])
             .unwrap();
         assert!(code.contains(r#"Int32.Parse("42")"#), "{code}");
+    }
+
+    #[test]
+    fn generated_regex_goes_on_a_partial_property() {
+        let xml = r#"<Type Name="GeneratedRegexAttribute" FullName="System.Text.RegularExpressions.GeneratedRegexAttribute">
+  <TypeSignature Language="C#" Value="public sealed class GeneratedRegexAttribute : Attribute" />
+  <TypeSignature Language="DocId" Value="T:System.Text.RegularExpressions.GeneratedRegexAttribute" />
+  <Base><BaseTypeName>System.Attribute</BaseTypeName></Base>
+  <Members>
+    <Member MemberName=".ctor">
+      <MemberSignature Language="C#" Value="public GeneratedRegexAttribute (string pattern);" />
+      <MemberSignature Language="DocId" Value="M:System.Text.RegularExpressions.GeneratedRegexAttribute.#ctor(System.String)" />
+      <MemberType>Constructor</MemberType>
+      <Parameters><Parameter Name="pattern" Type="System.String" /></Parameters>
+      <Docs />
+    </Member>
+  </Members>
+</Type>"#;
+        let ns = "System.Text.RegularExpressions";
+        let members = [
+            "M:System.Text.RegularExpressions.GeneratedRegexAttribute.#ctor(System.String)"
+                .to_string(),
+        ]
+        .into();
+        let et = crate::ecma::parse_type(xml, "net-10.0", ns, &members).unwrap();
+        let model = Model {
+            moniker: "net-10.0".into(),
+            xml_root: Default::default(),
+            types: Vec::new(),
+            namespaces: [(ns.to_string(), Default::default())].into(),
+            links: Default::default(),
+            by_docid: Default::default(),
+            missing_files: 0,
+        };
+        let g = Gen::new(&model, &et);
+        let code = g.type_example().unwrap();
+        assert!(
+            code.contains(
+                "[GeneratedRegex(@\"\\d+\")]\n    internal static partial Regex Digits { get; }"
+            ),
+            "{code}"
+        );
+        // The constructor is shown applied, never with `new`.
+        assert_eq!(g.member_example(&et.members[0]).unwrap(), code);
+        assert!(g.member_edge_examples(&et.members[0]).is_empty());
     }
 }

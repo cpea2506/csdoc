@@ -23,6 +23,8 @@ pub struct TypeEntry {
     pub namespace: String,
     pub name: String,
     pub kind: TypeKind,
+    /// Base type's full name, e.g. `System.Object`.
+    pub base: Option<String>,
     /// Root-relative URL, e.g. `System/Collections/Generic/class.List-1.html`.
     pub url: String,
     /// `<summary>…</summary>` source, rendered on listing pages.
@@ -285,6 +287,7 @@ impl Model {
                 namespace: t.namespace,
                 name: display,
                 kind: t.kind,
+                base: t.base,
                 url,
                 obsolete: t.obsolete.is_some(),
                 experimental: t.experimental,
