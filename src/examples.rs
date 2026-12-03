@@ -399,6 +399,46 @@ impl<'a> Gen<'a> {
         out
     }
 
+    /// For types with `Parse`: a string that parses, and a format that round-trips it.
+    fn parse_sample(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.et.docid.strip_prefix("System.")? {
+            "Byte"
+            | "SByte"
+            | "Int16"
+            | "UInt16"
+            | "Int32"
+            | "UInt32"
+            | "Int64"
+            | "UInt64"
+            | "Int128"
+            | "UInt128"
+            | "IntPtr"
+            | "UIntPtr"
+            | "Numerics.BigInteger" => ("42", "N0"),
+            "Single" | "Double" | "Decimal" | "Half" | "Runtime.InteropServices.NFloat" => {
+                ("3.14", "N2")
+            }
+            "DateTime" | "DateTimeOffset" | "DateOnly" => ("2024-01-15", "yyyy-MM-dd"),
+            "TimeOnly" => ("10:30", "HH:mm"),
+            "TimeSpan" => ("01:30:00", "c"),
+            "Guid" => ("3f2504e0-4f89-11d3-9a0c-0305e82c3301", "D"),
+            "Version" => ("1.2.3", ""),
+            "Boolean" => ("true", ""),
+            "Char" => ("a", ""),
+            "Net.IPAddress" => ("192.168.1.1", ""),
+            "Net.IPEndPoint" => ("192.168.1.1:8080", ""),
+            "Net.IPNetwork" => ("192.168.1.0/24", ""),
+            "Net.Http.Headers.MediaTypeHeaderValue"
+            | "Net.Http.Headers.MediaTypeWithQualityHeaderValue" => ("application/json", ""),
+            "Net.Http.Headers.AuthenticationHeaderValue" => ("Bearer abc123", ""),
+            "Net.Http.Headers.CacheControlHeaderValue" => ("no-cache", ""),
+            "Net.Http.Headers.ProductInfoHeaderValue" | "Net.Http.Headers.ProductHeaderValue" => {
+                ("MyApp/1.0", "")
+            }
+            _ => return None,
+        })
+    }
+
     fn enum_first_value(&self, full: &str) -> Option<String> {
         let docid = sig::type_refs(full).last()?.1.clone();
         let t = &self.model.types[*self.model.by_docid.get(&docid)?];
@@ -468,7 +508,25 @@ impl<'a> Gen<'a> {
             "char" => "'a'".into(),
             "object" => "new object()".into(),
             "string" => {
-                if lname == "message" {
+                let sample = self.parse_sample();
+                if let Some((text, _)) = sample.filter(|_| {
+                    matches!(
+                        lname.as_str(),
+                        "s" | "input"
+                            | "value"
+                            | "text"
+                            | "str"
+                            | "utf8text"
+                            | "ipstring"
+                            | "ipspan"
+                    )
+                }) {
+                    format!("\"{text}\"")
+                } else if let Some((_, format)) =
+                    sample.filter(|(_, f)| !f.is_empty() && lname == "format")
+                {
+                    format!("\"{format}\"")
+                } else if lname == "message" {
                     "\"Something went wrong.\"".into()
                 } else if lname.contains("path") || lname.contains("file") {
                     "\"example.txt\"".into()
@@ -547,6 +605,9 @@ impl<'a> Gen<'a> {
         }
         let (base, args) = generic_args(cs);
         match (base, args.len()) {
+            ("ReadOnlySpan", 1) if args[0] == "byte" && lname.starts_with("utf8") => {
+                return Some(format!("{}u8", self.value("string", None, name, b)?));
+            }
             (
                 "IEnumerable"
                 | "IList"
@@ -662,6 +723,12 @@ impl<'a> Gen<'a> {
             return Some(format!("[1{suffix}, 2{suffix}, 3{suffix}]"));
         }
         let one = self.value(elem, None, name, b)?;
+        if elem == "string"
+            && name == "formats"
+            && let Some((_, format)) = self.parse_sample().filter(|(_, f)| !f.is_empty())
+        {
+            return Some(format!("[\"{format}\"]"));
+        }
         if elem == "string" {
             return Some("[\"a\", \"b\", \"c\"]".into());
         }
@@ -2131,5 +2198,38 @@ mod tests {
             Gen::new(&model, &et).type_example().unwrap(),
             "using System.Text.Json.Serialization;\n\nclass Person\n{\n    [JsonPropertyName(\"name\")]\n    public string Name { get; set; }\n}"
         );
+    }
+
+    #[test]
+    fn parse_examples_use_input_that_parses() {
+        let xml = r#"<Type Name="Int32" FullName="System.Int32">
+  <TypeSignature Language="C#" Value="public readonly struct Int32" />
+  <TypeSignature Language="DocId" Value="T:System.Int32" />
+  <Members>
+    <Member MemberName="Parse">
+      <MemberSignature Language="C#" Value="public static int Parse (string s);" />
+      <MemberSignature Language="DocId" Value="M:System.Int32.Parse(System.String)" />
+      <MemberType>Method</MemberType>
+      <ReturnValue><ReturnType>System.Int32</ReturnType></ReturnValue>
+      <Parameters><Parameter Name="s" Type="System.String" /></Parameters>
+      <Docs />
+    </Member>
+  </Members>
+</Type>"#;
+        let members = ["M:System.Int32.Parse(System.String)".to_string()].into();
+        let et = crate::ecma::parse_type(xml, "net-10.0", "System", &members).unwrap();
+        let model = Model {
+            moniker: "net-10.0".into(),
+            xml_root: Default::default(),
+            types: Vec::new(),
+            namespaces: Default::default(),
+            links: Default::default(),
+            by_docid: Default::default(),
+            missing_files: 0,
+        };
+        let code = Gen::new(&model, &et)
+            .member_example(&et.members[0])
+            .unwrap();
+        assert!(code.contains(r#"Int32.Parse("42")"#), "{code}");
     }
 }
