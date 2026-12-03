@@ -12,7 +12,7 @@ pub struct Report {
 fn hrefs(html: &str) -> impl Iterator<Item = &str> {
     html.split("href=\"")
         .skip(1)
-        .filter_map(|s| s.split('"').next())
+        .filter_map(|part| part.split('"').next())
 }
 
 fn is_local(href: &str) -> bool {
@@ -29,7 +29,12 @@ pub fn check(output_dir: &Path) -> Report {
     let files: Vec<PathBuf> = walkdir::WalkDir::new(output_dir)
         .into_iter()
         .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "html")
+        })
         .map(walkdir::DirEntry::into_path)
         .collect();
     let results: Vec<(usize, Vec<(PathBuf, String)>)> = files
@@ -39,11 +44,11 @@ pub fn check(output_dir: &Path) -> Report {
                 return (0, Vec::new());
             };
             let dir = file.parent().unwrap_or(output_dir);
-            let mut n = 0;
+            let mut link_count = 0;
             let mut broken = Vec::new();
 
-            for href in hrefs(&html).filter(|h| is_local(h)) {
-                n += 1;
+            for href in hrefs(&html).filter(|candidate| is_local(candidate)) {
+                link_count += 1;
                 let path = href.split(['#', '?']).next().unwrap_or(href);
                 let path = path.replace("&amp;", "&").replace("%60", "`");
 
@@ -56,12 +61,12 @@ pub fn check(output_dir: &Path) -> Report {
                 }
             }
 
-            (n, broken)
+            (link_count, broken)
         })
         .collect();
     Report {
         files: files.len(),
-        links: results.iter().map(|r| r.0).sum(),
-        broken: results.into_iter().flat_map(|r| r.1).collect(),
+        links: results.iter().map(|result| result.0).sum(),
+        broken: results.into_iter().flat_map(|result| result.1).collect(),
     }
 }

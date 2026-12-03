@@ -41,18 +41,18 @@ impl Framework {
         for ns in doc
             .root_element()
             .children()
-            .filter(|n| n.has_tag_name("Namespace"))
+            .filter(|element| element.has_tag_name("Namespace"))
         {
             let ns_name = ns.attribute("Name").unwrap_or_default().to_string();
             let types = fw.namespaces.entry(ns_name).or_default();
 
-            for ty in ns.children().filter(|n| n.has_tag_name("Type")) {
+            for ty in ns.children().filter(|element| element.has_tag_name("Type")) {
                 let id = ty.attribute("Id").unwrap_or_default();
                 let id = id.strip_prefix("T:").unwrap_or(id).to_string();
                 let members = ty
                     .children()
-                    .filter(|n| n.has_tag_name("Member"))
-                    .filter_map(|m| m.attribute("Id").map(str::to_string))
+                    .filter(|element| element.has_tag_name("Member"))
+                    .filter_map(|member_node| member_node.attribute("Id").map(str::to_string))
                     .collect();
                 types.push(FrameworkType { id, members });
             }
@@ -75,7 +75,7 @@ pub fn type_file(namespace: &str, type_id: &str) -> String {
     } else {
         type_id
             .strip_prefix(namespace)
-            .and_then(|s| s.strip_prefix('.'))
+            .and_then(|rest| rest.strip_prefix('.'))
             .unwrap_or(type_id)
     };
     let folder = if namespace.is_empty() {

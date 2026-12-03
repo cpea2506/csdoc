@@ -23,32 +23,32 @@ impl TypeKind {
     /// Determine the kind from the C# signature, e.g. `public readonly struct Int32 : …`.
     pub fn from_signature(sig: &str, base: Option<&str>) -> TypeKind {
         // Drop leading attributes like `[System.Flags]`.
-        let mut s = sig.trim_start();
+        let mut rest = sig.trim_start();
 
-        while s.starts_with('[') {
-            match s.find(']') {
-                Some(i) => s = s[i + 1..].trim_start(),
+        while rest.starts_with('[') {
+            match rest.find(']') {
+                Some(close) => rest = rest[close + 1..].trim_start(),
                 None => break,
             }
         }
 
-        let head = s.split(['<', ':', '(']).next().unwrap_or(s);
+        let head = rest.split(['<', ':', '(']).next().unwrap_or(rest);
         let words: Vec<&str> = head.split_whitespace().collect();
-        let has = |w: &str| words.contains(&w);
+        let has_word = |word: &str| words.contains(&word);
 
-        if has("interface") {
+        if has_word("interface") {
             TypeKind::Interface
-        } else if has("enum") {
+        } else if has_word("enum") {
             TypeKind::Enum
-        } else if has("delegate") {
+        } else if has_word("delegate") {
             TypeKind::Delegate
-        } else if has("record") && has("struct") {
+        } else if has_word("record") && has_word("struct") {
             TypeKind::Struct
-        } else if has("record") {
+        } else if has_word("record") {
             TypeKind::Record
-        } else if has("struct") {
+        } else if has_word("struct") {
             TypeKind::Struct
-        } else if has("class") {
+        } else if has_word("class") {
             TypeKind::Class
         } else {
             match base {

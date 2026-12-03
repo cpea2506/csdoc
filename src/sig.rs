@@ -9,6 +9,7 @@ use crate::aliases;
 use crate::docs::DocContext;
 use crate::highlight;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 /// Parse full type names like `System.Collections.Generic.Dictionary<TKey,TValue>+KeyCollection[]`
 /// and return every referenced (short name, `DocId`) pair, including generic arguments.
@@ -76,7 +77,7 @@ fn parse_one(chars: &[char], position: &mut usize, output: &mut Vec<(String, Str
             }
 
             if arity > 0 && !docid.contains('`') {
-                docid.push_str(&format!("`{arity}"));
+                let _ = write!(docid, "`{arity}");
             }
         }
 
@@ -125,9 +126,9 @@ pub fn render(signature: &str, full_names: &[&str], context: &DocContext) -> Str
     let link = |word: &str| -> Option<(String, &'static str)> {
         // `int` links to the System.Int32 page, like on learn.microsoft.com.
         let docid = aliases::docid(word).or_else(|| map.get(word).map(String::as_str))?;
-        let t = context.model.resolve(docid)?;
+        let target = context.model.resolve(docid)?;
 
-        Some((format!("{}{}", context.root, t.url), t.class))
+        Some((format!("{}{}", context.root, target.url), target.class))
     };
 
     highlight::csharp(&pretty(signature), &link)
@@ -168,7 +169,9 @@ fn split_where(signature: &str) -> (&str, Vec<&str>, bool) {
     let clauses = starts
         .iter()
         .enumerate()
-        .map(|(k, &s)| body[s..starts.get(k + 1).copied().unwrap_or(body.len())].trim())
+        .map(|(index, &start)| {
+            body[start..starts.get(index + 1).copied().unwrap_or(body.len())].trim()
+        })
         .collect();
 
     (&body[..first], clauses, semicolon)
@@ -282,7 +285,7 @@ mod tests {
         let refs = type_refs("System.String[]");
         assert_eq!(refs, vec![("String".into(), "System.String".into())]);
         // A bare generic parameter is not a reference.
-        assert!(type_refs("T").is_empty());
+        assert_eq!(type_refs("T"), Vec::new());
     }
 
     #[test]

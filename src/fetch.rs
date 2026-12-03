@@ -40,7 +40,7 @@ fn has_git() -> bool {
     Command::new("git")
         .arg("--version")
         .output()
-        .is_ok_and(|o| o.status.success())
+        .is_ok_and(|output| output.status.success())
 }
 
 pub fn fetch(repo: &Path) -> Result<()> {
@@ -107,7 +107,7 @@ pub fn fetch(repo: &Path) -> Result<()> {
         .args(
             SPARSE_PATHS
                 .iter()
-                .map(|p| format!("dotnet-api-docs-main/{p}")),
+                .map(|path| format!("dotnet-api-docs-main/{path}")),
         ))?;
     std::fs::rename(parent.join("dotnet-api-docs-main"), repo)
         .context("renaming extracted folder")?;
@@ -127,5 +127,5 @@ pub fn revision(repo: &Path) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|line| !line.is_empty())
 }

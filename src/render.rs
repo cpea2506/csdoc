@@ -52,6 +52,9 @@ struct Counter {
     failed: AtomicUsize,
 }
 
+/// A member with its page anchor.
+type MemberWithAnchor<'a> = (&'a EcmaMember, &'a String);
+
 /// One page: everything the shell needs.
 struct Page<'p> {
     root: &'p str,
@@ -135,19 +138,19 @@ fn item_info(obsolete: Option<&str>, experimental: bool) -> String {
 }
 
 fn ul_block(class: &str, items: &[(String, String)]) -> String {
-    let mut s = format!("<ul class=\"block {class}\">");
+    let mut html = format!("<ul class=\"block {class}\">");
 
     for (href, label) in items {
         let _ = write!(
-            s,
+            html,
             "<li><a href=\"{href}\" title=\"{t}\">{label}</a></li>",
             t = escape(&docs::strip_tags(label))
         );
     }
 
-    s.push_str("</ul>");
+    html.push_str("</ul>");
 
-    s
+    html
 }
 
 /// `System.Collections.Generic` -> `System.<wbr>Collections.<wbr>Generic` (for narrow sidebars).
@@ -165,7 +168,7 @@ impl Site<'_> {
         }
     }
 
-    fn write(&self, rel: &str, content: &str, c: &Counter) -> Result<()> {
+    fn write(&self, rel: &str, content: &str, counter: &Counter) -> Result<()> {
         let path = self.output_dir.join(rel);
 
         if let Some(parent) = path.parent() {
@@ -173,8 +176,8 @@ impl Site<'_> {
         }
 
         std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
-        c.pages.fetch_add(1, Ordering::Relaxed);
-        c.bytes.fetch_add(content.len(), Ordering::Relaxed);
+        counter.pages.fetch_add(1, Ordering::Relaxed);
+        counter.bytes.fetch_add(content.len(), Ordering::Relaxed);
 
         Ok(())
     }
@@ -357,15 +360,15 @@ impl Site<'_> {
     }
 
     fn item_table(rows: &[(String, String)]) -> String {
-        let mut s = String::from("<dl class=\"item-table\">");
+        let mut html = String::from("<dl class=\"item-table\">");
 
         for (name, desc) in rows {
-            let _ = write!(s, "<dt>{name}</dt><dd>{desc}</dd>");
+            let _ = write!(html, "<dt>{name}</dt><dd>{desc}</dd>");
         }
 
-        s.push_str("</dl>");
+        html.push_str("</dl>");
 
-        s
+        html
     }
 
     fn type_rows(&self, idxs: &[usize], root: &str, context: &DocContext) -> Vec<(String, String)> {
@@ -485,11 +488,40 @@ impl Site<'_> {
             main.push_str(&top_doc(&body));
         }
 
+        let (sections, items) = self.namespace_sections(namespace_entry, &root, &context);
+        main.push_str(&sections);
+
+        let nav = self.sibling_namespaces_nav(namespace_entry, &root);
+        let sidebar = format!(
+            "<section id=\"rustdoc-toc\"><h2 class=\"location\"><a href=\"#\">Namespace {}</a></h2><h3><a href=\"{}\">Namespace Items</a></h3>{}</section><div id=\"rustdoc-modnav\">{nav}</div>",
+            escape(short),
+            items.first().map_or("#", |first| first.0.as_str()),
+            ul_block("", &items)
+        );
+        self.shell(&Page {
+            root: &root,
+            title: format!("{} - .NET", namespace_entry.name),
+            body_class: "mod",
+            topbar: format!("Namespace {}", escape(short)),
+            sidebar,
+            main,
+        })
+    }
+
+    /// The item tables of a namespace page, and the (anchor, title) pairs for its sidebar.
+    /// The System page starts with the primitive types and ends with the other top-level
+    /// namespaces, like rustdoc's std.
+    fn namespace_sections(
+        &self,
+        namespace_entry: &NamespaceEntry,
+        root: &str,
+        context: &DocContext,
+    ) -> (String, Vec<(String, String)>) {
+        let mut main = String::new();
         let mut items: Vec<(String, String)> = Vec::new();
-        // On the System page, like rustdoc's std: Primitive Types first (the C# aliases),
-        // then the namespaces, then the other top-level namespaces.
+
         if namespace_entry.name == "System" {
-            let prims = self.primitive_rows(&root, &context);
+            let prims = self.primitive_rows(root, context);
 
             if !prims.is_empty() {
                 main.push_str(&section_header("primitives", "Primitive Types", ""));
@@ -502,9 +534,9 @@ impl Site<'_> {
             main.push_str(&section_header("namespaces", "Namespaces", ""));
             main.push_str(&Self::item_table(&self.namespace_rows(
                 &namespace_entry.children,
-                &root,
+                root,
                 Some(&namespace_entry.name),
-                &context,
+                context,
             )));
             items.push(("#namespaces".into(), "Namespaces".into()));
         }
@@ -523,7 +555,7 @@ impl Site<'_> {
             if !others.is_empty() {
                 main.push_str(&section_header("other-namespaces", "Other Namespaces", ""));
                 main.push_str(&Self::item_table(
-                    &self.namespace_rows(&others, &root, None, &context),
+                    &self.namespace_rows(&others, root, None, context),
                 ));
                 items.push(("#other-namespaces".into(), "Other Namespaces".into()));
             }
@@ -531,11 +563,15 @@ impl Site<'_> {
 
         for (kind, idxs) in self.types_by_kind(namespace_entry) {
             main.push_str(&section_header(kind.section_id(), kind.plural(), ""));
-            main.push_str(&Self::item_table(&self.type_rows(&idxs, &root, &context)));
+            main.push_str(&Self::item_table(&self.type_rows(&idxs, root, context)));
             items.push((format!("#{}", kind.section_id()), kind.plural().into()));
         }
 
-        // Sibling namespaces ("In System.Collections").
+        (main, items)
+    }
+
+    /// The sidebar list of the sibling namespaces ("In System.Collections").
+    fn sibling_namespaces_nav(&self, namespace_entry: &NamespaceEntry, root: &str) -> String {
         let (parent_label, parent_url, siblings): (String, String, Vec<String>) =
             match &namespace_entry.parent {
                 Some(parent) => (
@@ -565,7 +601,7 @@ impl Site<'_> {
                 .parent
                 .as_deref()
                 .and_then(|parent| sibling.strip_prefix(parent))
-                .and_then(|x| x.strip_prefix('.'))
+                .and_then(|rest| rest.strip_prefix('.'))
                 .unwrap_or(sibling);
             let current = if sibling == &namespace_entry.name {
                 " class=\"current\""
@@ -581,20 +617,8 @@ impl Site<'_> {
         }
 
         nav.push_str("</ul>");
-        let sidebar = format!(
-            "<section id=\"rustdoc-toc\"><h2 class=\"location\"><a href=\"#\">Namespace {}</a></h2><h3><a href=\"{}\">Namespace Items</a></h3>{}</section><div id=\"rustdoc-modnav\">{nav}</div>",
-            escape(short),
-            items.first().map_or("#", |i| i.0.as_str()),
-            ul_block("", &items)
-        );
-        self.shell(&Page {
-            root: &root,
-            title: format!("{} - .NET", namespace_entry.name),
-            body_class: "mod",
-            topbar: format!("Namespace {}", escape(short)),
-            sidebar,
-            main,
-        })
+
+        nav
     }
 
     /// Per-namespace item list for the sidebar of type pages (rendered by csdoc.js).
@@ -641,7 +665,7 @@ impl Site<'_> {
         let assembly = et
             .assembly
             .as_deref()
-            .map_or_default(|a| format!("{}.dll · ", escape(a)));
+            .map_or_default(|assembly| format!("{}.dll · ", escape(assembly)));
         let mut main = Self::main_heading(
             &self.breadcrumbs(&type_entry.namespace, &root),
             type_entry.kind.title(),
@@ -673,10 +697,20 @@ impl Site<'_> {
     /// Declaration, description and member sections. Returns (main html, sidebar sections html).
     fn type_body(&self, ecma_type: &EcmaType, root: &str) -> (String, String) {
         let context = self.doc_context(root, 0);
+        let member_context = self.doc_context(root, 3);
         let mut main = String::new();
         let mut sidebar = String::new();
 
-        // Declaration
+        main.push_str(&Self::type_declaration(ecma_type, &context));
+        self.type_description(ecma_type, &context, &mut main, &mut sidebar);
+        self.member_sections(ecma_type, &member_context, &mut main, &mut sidebar);
+        self.inheritance_sections(ecma_type, &context, &mut main, &mut sidebar);
+
+        (main, sidebar)
+    }
+
+    /// The signature block, with its obsolete or experimental notice.
+    fn type_declaration(ecma_type: &EcmaType, context: &DocContext) -> String {
         let mut refs: Vec<&str> = Vec::new();
 
         if let Some(base_type) = &ecma_type.base {
@@ -684,18 +718,30 @@ impl Site<'_> {
         }
 
         refs.extend(ecma_type.interfaces.iter().map(String::as_str));
+
+        let mut html = String::new();
         let _ = write!(
-            main,
+            html,
             "<pre class=\"rust item-decl\"><code>{}</code></pre>",
-            sig::render(&ecma_type.signature, &refs, &context)
+            sig::render(&ecma_type.signature, &refs, context)
         );
-        main.push_str(&item_info(
+        html.push_str(&item_info(
             ecma_type.obsolete.as_deref(),
             ecma_type.experimental,
         ));
 
-        // Description
-        let parsed_docs = docs::parse_docs(&ecma_type.docs, &context);
+        html
+    }
+
+    /// Summary, type parameters, remarks, examples and "see also", plus a "Sections" sidebar.
+    fn type_description(
+        &self,
+        ecma_type: &EcmaType,
+        context: &DocContext,
+        main: &mut String,
+        sidebar: &mut String,
+    ) {
+        let parsed_docs = docs::parse_docs(&ecma_type.docs, context);
         let mut desc = wrap_p(&parsed_docs.summary);
 
         if !parsed_docs.type_params.is_empty() {
@@ -726,15 +772,14 @@ impl Site<'_> {
         }
 
         if !parsed_docs.see_also.is_empty() {
-            let _ = write!(
-                desc,
-                "<h2>See also</h2><ul>{}</ul>",
-                parsed_docs
-                    .see_also
-                    .iter()
-                    .map(|item| format!("<li>{item}</li>"))
-                    .collect::<String>()
-            );
+            let items = parsed_docs
+                .see_also
+                .iter()
+                .fold(String::new(), |mut html, item| {
+                    let _ = write!(html, "<li>{item}</li>");
+                    html
+                });
+            let _ = write!(desc, "<h2>See also</h2><ul>{items}</ul>");
         }
 
         let desc = add_heading_anchors(&desc);
@@ -751,98 +796,135 @@ impl Site<'_> {
         if !desc.trim().is_empty() {
             main.push_str(&top_doc(&desc));
         }
+    }
 
-        // Members
-        let member_context = self.doc_context(root, 3);
+    /// One section per member kind (constructors, methods, ...), then the explicit
+    /// interface implementations.
+    fn member_sections(
+        &self,
+        ecma_type: &EcmaType,
+        context: &DocContext,
+        main: &mut String,
+        sidebar: &mut String,
+    ) {
         let anchors = model::member_anchors(&ecma_type.members);
-        let members: Vec<(&EcmaMember, &String)> =
-            ecma_type.members.iter().zip(anchors.iter()).collect();
-        let is_enum = ecma_type.kind == TypeKind::Enum;
+        let members: Vec<MemberWithAnchor> = ecma_type.members.iter().zip(anchors.iter()).collect();
 
         for kind in MemberKind::ALL {
-            let group: Vec<&(&EcmaMember, &String)> = members
+            let group: Vec<&MemberWithAnchor> = members
                 .iter()
                 .filter(|(member, _)| member.kind == kind && !member.is_explicit_impl())
                 .collect();
 
-            if group.is_empty() {
-                continue;
+            if !group.is_empty() {
+                self.member_kind_section(ecma_type, kind, &group, context, main, sidebar);
             }
-
-            let enum_variants = is_enum && kind == MemberKind::Field;
-            let (section_id, title) = if enum_variants {
-                ("variants", "Variants")
-            } else {
-                (kind.section_id(), kind.plural())
-            };
-            let mut links = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-
-            if enum_variants {
-                main.push_str(&section_header(section_id, title, "variants"));
-                main.push_str("<div class=\"variants\">");
-
-                for (member, anchor) in &group {
-                    main.push_str(&Self::variant_html(member, anchor, &member_context));
-                    links.push((format!("#{anchor}"), escape(&member.name)));
-                }
-
-                main.push_str("</div>");
-            } else {
-                main.push_str(&section_header(section_id, title, ""));
-                main.push_str("<div class=\"impl-items\">");
-
-                for (member, anchor) in &group {
-                    main.push_str(&self.member_html(member, anchor, ecma_type, &member_context));
-                    let label = if kind == MemberKind::Constructor {
-                        model::simple_name(&ecma_type.name).to_string()
-                    } else {
-                        member.name.clone()
-                    };
-
-                    if seen.insert(label.clone()) {
-                        links.push((format!("#{anchor}"), escape(&label)));
-                    }
-                }
-
-                main.push_str("</div>");
-            }
-
-            let _ = write!(
-                sidebar,
-                "<h3><a href=\"#{section_id}\">{title}</a></h3>{}",
-                ul_block(if enum_variants { "variant" } else { "method" }, &links)
-            );
         }
 
-        let explicit: Vec<&(&EcmaMember, &String)> = members
+        let explicit: Vec<&MemberWithAnchor> = members
             .iter()
             .filter(|(member, _)| member.is_explicit_impl())
             .collect();
 
         if !explicit.is_empty() {
-            main.push_str(&section_header(
-                "explicit-impls",
-                "Explicit Interface Implementations",
-                "",
-            ));
-            main.push_str("<div class=\"impl-items\">");
-            let mut links = Vec::new();
+            self.explicit_impl_section(ecma_type, &explicit, context, main, sidebar);
+        }
+    }
 
-            for (member, anchor) in &explicit {
-                main.push_str(&self.member_html(member, anchor, ecma_type, &member_context));
+    /// The section for all non-explicit members of one kind. Enum fields become "Variants".
+    fn member_kind_section(
+        &self,
+        ecma_type: &EcmaType,
+        kind: MemberKind,
+        group: &[&MemberWithAnchor],
+        context: &DocContext,
+        main: &mut String,
+        sidebar: &mut String,
+    ) {
+        let enum_variants = ecma_type.kind == TypeKind::Enum && kind == MemberKind::Field;
+        let (section_id, title) = if enum_variants {
+            ("variants", "Variants")
+        } else {
+            (kind.section_id(), kind.plural())
+        };
+        let mut links = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        if enum_variants {
+            main.push_str(&section_header(section_id, title, "variants"));
+            main.push_str("<div class=\"variants\">");
+
+            for (member, anchor) in group {
+                main.push_str(&Self::variant_html(member, anchor, context));
                 links.push((format!("#{anchor}"), escape(&member.name)));
             }
 
             main.push_str("</div>");
-            let _ = write!(
-                sidebar,
-                "<h3><a href=\"#explicit-impls\">Explicit Interface Implementations</a></h3>{}",
-                ul_block("method", &links)
-            );
+        } else {
+            main.push_str(&section_header(section_id, title, ""));
+            main.push_str("<div class=\"impl-items\">");
+
+            for (member, anchor) in group {
+                main.push_str(&self.member_html(member, anchor, ecma_type, context));
+                let label = if kind == MemberKind::Constructor {
+                    model::simple_name(&ecma_type.name).to_string()
+                } else {
+                    member.name.clone()
+                };
+
+                // Overloads share one sidebar entry.
+                if seen.insert(label.clone()) {
+                    links.push((format!("#{anchor}"), escape(&label)));
+                }
+            }
+
+            main.push_str("</div>");
         }
 
-        // Base type and interfaces, as rustdoc "impl" sections.
+        let _ = write!(
+            sidebar,
+            "<h3><a href=\"#{section_id}\">{title}</a></h3>{}",
+            ul_block(if enum_variants { "variant" } else { "method" }, &links)
+        );
+    }
+
+    fn explicit_impl_section(
+        &self,
+        ecma_type: &EcmaType,
+        explicit: &[&MemberWithAnchor],
+        context: &DocContext,
+        main: &mut String,
+        sidebar: &mut String,
+    ) {
+        main.push_str(&section_header(
+            "explicit-impls",
+            "Explicit Interface Implementations",
+            "",
+        ));
+        main.push_str("<div class=\"impl-items\">");
+        let mut links = Vec::new();
+
+        for (member, anchor) in explicit {
+            main.push_str(&self.member_html(member, anchor, ecma_type, context));
+            links.push((format!("#{anchor}"), escape(&member.name)));
+        }
+
+        main.push_str("</div>");
+        let _ = write!(
+            sidebar,
+            "<h3><a href=\"#explicit-impls\">Explicit Interface Implementations</a></h3>{}",
+            ul_block("method", &links)
+        );
+    }
+
+    /// Base type and interfaces, as rustdoc "impl" sections.
+    fn inheritance_sections(
+        &self,
+        ecma_type: &EcmaType,
+        context: &DocContext,
+        main: &mut String,
+        sidebar: &mut String,
+    ) {
         if let Some(base_type) = ecma_type.base.as_deref().filter(|base_type| {
             !matches!(
                 *base_type,
@@ -853,42 +935,42 @@ impl Site<'_> {
             let _ = write!(
                 main,
                 "<div id=\"base-type-list\"><section id=\"impl-base\" class=\"impl\"><a href=\"#impl-base\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section></div>",
-                self.type_name_link(base_type, &context)
+                self.type_name_link(base_type, context)
             );
             let _ = write!(sidebar, "<h3><a href=\"#base-type\">Base Type</a></h3>");
         }
 
-        if !ecma_type.interfaces.is_empty() {
-            main.push_str(&section_header(
-                "trait-implementations",
-                "Interface Implementations",
-                "",
-            ));
-            main.push_str("<div id=\"trait-implementations-list\">");
-            let mut links = Vec::new();
-
-            for (position, iface) in ecma_type.interfaces.iter().enumerate() {
-                let impl_id = format!(
-                    "impl-{}",
-                    slugify(&short_type_display(iface)).if_empty(&position.to_string())
-                );
-                let _ = write!(
-                    main,
-                    "<section id=\"{impl_id}\" class=\"impl\"><a href=\"#{impl_id}\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section>",
-                    self.type_name_link(iface, &context)
-                );
-                links.push((format!("#{impl_id}"), escape(&short_type_display(iface))));
-            }
-
-            main.push_str("</div>");
-            let _ = write!(
-                sidebar,
-                "<h3><a href=\"#trait-implementations\">Interface Implementations</a></h3>{}",
-                ul_block("trait-implementation", &links)
-            );
+        if ecma_type.interfaces.is_empty() {
+            return;
         }
 
-        (main, sidebar)
+        main.push_str(&section_header(
+            "trait-implementations",
+            "Interface Implementations",
+            "",
+        ));
+        main.push_str("<div id=\"trait-implementations-list\">");
+        let mut links = Vec::new();
+
+        for (position, iface) in ecma_type.interfaces.iter().enumerate() {
+            let impl_id = format!(
+                "impl-{}",
+                slugify(&short_type_display(iface)).if_empty(&position.to_string())
+            );
+            let _ = write!(
+                main,
+                "<section id=\"{impl_id}\" class=\"impl\"><a href=\"#{impl_id}\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section>",
+                self.type_name_link(iface, context)
+            );
+            links.push((format!("#{impl_id}"), escape(&short_type_display(iface))));
+        }
+
+        main.push_str("</div>");
+        let _ = write!(
+            sidebar,
+            "<h3><a href=\"#trait-implementations\">Interface Implementations</a></h3>{}",
+            ul_block("trait-implementation", &links)
+        );
     }
 
     /// Link a full type name (`System.Collections.Generic.IList<T>`) to its page.
@@ -1049,18 +1131,19 @@ impl Site<'_> {
             );
             items.push((format!("#{id}"), title.to_string()));
         };
-        let ns_lis: String = self
-            .model
-            .namespaces
-            .values()
-            .map(|namespace_entry| {
-                format!(
-                    "<li><a href=\"{root}{}\">{}</a></li>",
-                    namespace_entry.url,
-                    escape(&namespace_entry.name)
-                )
-            })
-            .collect();
+        let ns_lis: String =
+            self.model
+                .namespaces
+                .values()
+                .fold(String::new(), |mut html, namespace_entry| {
+                    let _ = write!(
+                        html,
+                        "<li><a href=\"{root}{}\">{}</a></li>",
+                        namespace_entry.url,
+                        escape(&namespace_entry.name)
+                    );
+                    html
+                });
         section(&mut main, "namespaces", "Namespaces", ns_lis);
 
         for kind in TypeKind::ALL {
@@ -1078,17 +1161,16 @@ impl Site<'_> {
             types.sort_by(|left, right| {
                 (&left.namespace, &left.name).cmp(&(&right.namespace, &right.name))
             });
-            let lis: String = types
-                .iter()
-                .map(|t| {
-                    format!(
-                        "<li><a href=\"{root}{}\">{}.{}</a></li>",
-                        t.url,
-                        escape(&t.namespace),
-                        escape(&t.name)
-                    )
-                })
-                .collect();
+            let lis: String = types.iter().fold(String::new(), |mut html, t| {
+                let _ = write!(
+                    html,
+                    "<li><a href=\"{root}{}\">{}.{}</a></li>",
+                    t.url,
+                    escape(&t.namespace),
+                    escape(&t.name)
+                );
+                html
+            });
             section(&mut main, kind.section_id(), kind.plural(), lis);
         }
 

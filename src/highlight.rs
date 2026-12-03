@@ -2,6 +2,8 @@
 //! Identifiers can be turned into links through a callback (used to link
 //! type names inside declarations, like rustdoc does).
 
+use std::fmt::Write as _;
+
 pub fn escape(text: &str) -> String {
     let mut output = String::with_capacity(text.len() + 8);
 
@@ -144,164 +146,185 @@ pub const KEYWORDS: &[&str] = &[
     "yield",
 ];
 
-fn is_keyword(w: &str) -> bool {
-    KEYWORDS.binary_search(&w).is_ok()
+fn is_keyword(word: &str) -> bool {
+    KEYWORDS.binary_search(&word).is_ok()
 }
 
 /// Highlight C# code. `link(word)` may return `(href, css_class)` for identifiers and keywords.
 pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>) -> String {
     let chars: Vec<char> = code.chars().collect();
     let mut output = String::with_capacity(code.len() * 2);
-    let mut i = 0;
-    let n = chars.len();
-    let span = |output: &mut String, class: &str, text: &str| {
-        output.push_str("<span class=\"");
-        output.push_str(class);
-        output.push_str("\">");
-        output.push_str(&escape(text));
-        output.push_str("</span>");
-    };
+    let mut position = 0;
 
-    while i < n {
-        let ch = chars[i];
-        // comments
-        if ch == '/' && i + 1 < n && chars[i + 1] == '/' {
-            let start = i;
+    while position < chars.len() {
+        let ch = chars[position];
 
-            while i < n && chars[i] != '\n' {
-                i += 1;
-            }
-
-            span(
-                &mut output,
-                "comment",
-                &chars[start..i].iter().collect::<String>(),
-            );
-            continue;
-        }
-
-        if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
-            let start = i;
-            i += 2;
-
-            while i + 1 < n && !(chars[i] == '*' && chars[i + 1] == '/') {
-                i += 1;
-            }
-            i = (i + 2).min(n);
-            span(
-                &mut output,
-                "comment",
-                &chars[start..i].iter().collect::<String>(),
-            );
-            continue;
-        }
-
-        // strings: "..", @"..", $"..", $@"..", '..'
-        let str_start = if ch == '"' || ch == '\'' {
-            Some(0)
-        } else if (ch == '@' || ch == '$') && i + 1 < n && chars[i + 1] == '"' {
-            Some(1)
-        } else if (ch == '$' || ch == '@')
-            && i + 2 < n
-            && (chars[i + 1] == '@' || chars[i + 1] == '$')
-            && chars[i + 2] == '"'
-        {
-            Some(2)
+        if let Some((class, end)) = token_at(&chars, position) {
+            write_span(&mut output, class, &text_of(&chars[position..end]));
+            position = end;
+        } else if ch.is_alphabetic() || ch == '_' {
+            let end = word_end(&chars, position);
+            write_word(&mut output, &text_of(&chars[position..end]), link);
+            position = end;
         } else {
-            None
-        };
-
-        if let Some(prefix) = str_start {
-            let start = i;
-            let verbatim = chars[i..i + prefix].contains(&'@');
-            i += prefix;
-            let quote = chars[i];
-            i += 1;
-
-            while i < n {
-                if chars[i] == '\\' && !verbatim {
-                    i += 2;
-                    continue;
-                }
-
-                if chars[i] == quote {
-                    if verbatim && i + 1 < n && chars[i + 1] == quote {
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    break;
-                }
-
-                if chars[i] == '\n' && !verbatim {
-                    break;
-                }
-                i += 1;
-            }
-
-            let i2 = i.min(n);
-            span(
-                &mut output,
-                "string",
-                &chars[start..i2].iter().collect::<String>(),
-            );
-            i = i2;
-            continue;
+            let mut buffer = [0u8; 4];
+            output.push_str(&escape(ch.encode_utf8(&mut buffer)));
+            position += 1;
         }
-
-        if ch.is_ascii_digit() {
-            let start = i;
-
-            while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
-            {
-                if chars[i] == '.' && !(i + 1 < n && chars[i + 1].is_ascii_digit()) {
-                    break;
-                }
-                i += 1;
-            }
-
-            span(
-                &mut output,
-                "number",
-                &chars[start..i].iter().collect::<String>(),
-            );
-            continue;
-        }
-
-        if ch.is_alphabetic() || ch == '_' {
-            let start = i;
-
-            while i < n && (chars[i].is_alphanumeric() || chars[i] == '_') {
-                i += 1;
-            }
-
-            let word: String = chars[start..i].iter().collect();
-            let kw = is_keyword(&word);
-
-            if let Some((href, class)) = link(&word) {
-                output.push_str(&format!("<a href=\"{}\" class=\"{class}\">", escape(&href)));
-
-                if kw {
-                    span(&mut output, "kw", &word);
-                } else {
-                    output.push_str(&escape(&word));
-                }
-
-                output.push_str("</a>");
-            } else if kw {
-                span(&mut output, "kw", &word);
-            } else {
-                output.push_str(&escape(&word));
-            }
-            continue;
-        }
-
-        let mut buf = [0u8; 4];
-        output.push_str(&escape(ch.encode_utf8(&mut buf)));
-        i += 1;
     }
 
     output
+}
+
+fn text_of(chars: &[char]) -> String {
+    chars.iter().collect()
+}
+
+fn write_span(output: &mut String, class: &str, text: &str) {
+    output.push_str("<span class=\"");
+    output.push_str(class);
+    output.push_str("\">");
+    output.push_str(&escape(text));
+    output.push_str("</span>");
+}
+
+/// A keyword or identifier, linked when `link` knows it.
+fn write_word(
+    output: &mut String,
+    word: &str,
+    link: &dyn Fn(&str) -> Option<(String, &'static str)>,
+) {
+    let write_text = |output: &mut String| {
+        if is_keyword(word) {
+            write_span(output, "kw", word);
+        } else {
+            output.push_str(&escape(word));
+        }
+    };
+
+    if let Some((href, class)) = link(word) {
+        let _ = write!(output, "<a href=\"{}\" class=\"{class}\">", escape(&href));
+        write_text(output);
+        output.push_str("</a>");
+    } else {
+        write_text(output);
+    }
+}
+
+/// The CSS class and end of the comment, string or number that starts at `start`, if any.
+fn token_at(chars: &[char], start: usize) -> Option<(&'static str, usize)> {
+    let ch = chars[start];
+    let next = chars.get(start + 1).copied();
+
+    if ch == '/' && next == Some('/') {
+        Some(("comment", line_comment_end(chars, start)))
+    } else if ch == '/' && next == Some('*') {
+        Some(("comment", block_comment_end(chars, start)))
+    } else if let Some(prefix) = string_prefix_length(chars, start) {
+        Some(("string", string_end(chars, start, prefix)))
+    } else if ch.is_ascii_digit() {
+        Some(("number", number_end(chars, start)))
+    } else {
+        None
+    }
+}
+
+fn line_comment_end(chars: &[char], start: usize) -> usize {
+    chars[start..]
+        .iter()
+        .position(|&ch| ch == '\n')
+        .map_or(chars.len(), |offset| start + offset)
+}
+
+fn block_comment_end(chars: &[char], start: usize) -> usize {
+    let mut position = start + 2;
+
+    while position + 1 < chars.len() && !(chars[position] == '*' && chars[position + 1] == '/') {
+        position += 1;
+    }
+
+    (position + 2).min(chars.len())
+}
+
+/// Number of prefix characters before the opening quote of a string or char literal that
+/// starts at `start` (`"`, `@"`, `$"`, `$@"`, `@$"`, `'`), or `None` if there is no literal.
+fn string_prefix_length(chars: &[char], start: usize) -> Option<usize> {
+    let at = |offset: usize| chars.get(start + offset).copied();
+    let is_prefix = |ch: Option<char>| matches!(ch, Some('@' | '$'));
+
+    if matches!(chars[start], '"' | '\'') {
+        Some(0)
+    } else if is_prefix(at(0)) && at(1) == Some('"') {
+        Some(1)
+    } else if is_prefix(at(0)) && is_prefix(at(1)) && at(2) == Some('"') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// End of the literal that starts at `start`. Regular strings end at a line break and honour
+/// backslash escapes; verbatim (`@`) strings can span lines and escape a quote by doubling it.
+fn string_end(chars: &[char], start: usize, prefix: usize) -> usize {
+    let verbatim = chars[start..start + prefix].contains(&'@');
+    let quote = chars[start + prefix];
+    let mut position = start + prefix + 1;
+
+    while position < chars.len() {
+        if chars[position] == '\\' && !verbatim {
+            position += 2;
+            continue;
+        }
+
+        if chars[position] == quote {
+            if verbatim && chars.get(position + 1) == Some(&quote) {
+                position += 2;
+                continue;
+            }
+
+            position += 1;
+            break;
+        }
+
+        if chars[position] == '\n' && !verbatim {
+            break;
+        }
+
+        position += 1;
+    }
+
+    position.min(chars.len())
+}
+
+fn number_end(chars: &[char], start: usize) -> usize {
+    let mut position = start;
+
+    while position < chars.len()
+        && (chars[position].is_ascii_alphanumeric()
+            || chars[position] == '.'
+            || chars[position] == '_')
+    {
+        let is_member_access =
+            chars[position] == '.' && !chars.get(position + 1).is_some_and(char::is_ascii_digit);
+
+        if is_member_access {
+            break;
+        }
+
+        position += 1;
+    }
+
+    position
+}
+
+fn word_end(chars: &[char], start: usize) -> usize {
+    let mut position = start;
+
+    while position < chars.len() && (chars[position].is_alphanumeric() || chars[position] == '_') {
+        position += 1;
+    }
+
+    position
 }
 
 pub fn csharp_plain(code: &str) -> String {
@@ -321,18 +344,18 @@ mod tests {
 
     #[test]
     fn highlights_tokens() {
-        let h = csharp_plain("public int X = 42; // hi\nvar s = \"a<b\";");
-        assert!(h.contains(r#"<span class="kw">public</span>"#));
-        assert!(h.contains(r#"<span class="number">42</span>"#));
-        assert!(h.contains(r#"<span class="comment">// hi</span>"#));
-        assert!(h.contains(r#"<span class="string">&quot;a&lt;b&quot;</span>"#));
+        let html = csharp_plain("public int X = 42; // hi\nvar s = \"a<b\";");
+        assert!(html.contains(r#"<span class="kw">public</span>"#));
+        assert!(html.contains(r#"<span class="number">42</span>"#));
+        assert!(html.contains(r#"<span class="comment">// hi</span>"#));
+        assert!(html.contains(r#"<span class="string">&quot;a&lt;b&quot;</span>"#));
     }
 
     #[test]
     fn links_identifiers() {
-        let h = csharp("List<T> x", &|w| {
-            (w == "List").then(|| ("l.html".to_string(), "class"))
+        let html = csharp("List<T> x", &|word| {
+            (word == "List").then(|| ("l.html".to_string(), "class"))
         });
-        assert!(h.starts_with(r#"<a href="l.html" class="class">List</a>&lt;T&gt;"#));
+        assert!(html.starts_with(r#"<a href="l.html" class="class">List</a>&lt;T&gt;"#));
     }
 }

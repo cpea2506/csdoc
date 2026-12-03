@@ -18,14 +18,14 @@ const RECORDED: &str = include_str!("../data/example-outputs.jsonl");
 
 /// FNV-1a, 64 bit. Hand-rolled because `DefaultHasher` is not stable across Rust versions.
 pub fn code_hash(code: &str) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
 
-    for b in code.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
+    for byte in code.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
 
-    format!("{h:016x}")
+    format!("{hash:016x}")
 }
 
 fn table() -> &'static HashMap<String, String> {
@@ -41,18 +41,18 @@ fn table() -> &'static HashMap<String, String> {
 
 /// Comment lines for recorded `output`, in Microsoft's layout.
 pub fn comment(output: &str) -> String {
-    let mut s = String::from("// The example displays the following output:");
+    let mut text = String::from("// The example displays the following output:");
 
     for line in output.lines() {
-        s.push_str("\n//");
+        text.push_str("\n//");
 
         if !line.trim().is_empty() {
-            s.push_str("       ");
-            s.push_str(line.trim_end());
+            text.push_str("       ");
+            text.push_str(line.trim_end());
         }
     }
 
-    s
+    text
 }
 
 pub fn has_output(full: &str) -> bool {
@@ -103,8 +103,8 @@ pub fn write_dump() -> std::io::Result<Option<usize>> {
     let map = dump_slot().lock().unwrap();
     let mut output = String::new();
 
-    for (h, code) in map.iter() {
-        output.push_str(&serde_json::json!({ "h": h, "code": code }).to_string());
+    for (hash, code) in map.iter() {
+        output.push_str(&serde_json::json!({ "h": hash, "code": code }).to_string());
         output.push('\n');
     }
 

@@ -55,8 +55,9 @@ pub fn locate() -> Result<PathBuf> {
 fn find(names: &[String], prefix: &str, ext: &str) -> Result<String> {
     names
         .iter()
-        .find(|n| {
-            n.strip_prefix(prefix)
+        .find(|file_name| {
+            file_name
+                .strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(ext))
                 .is_some_and(|hash| {
                     !hash.is_empty() && hash.chars().all(|ch| ch.is_ascii_hexdigit())
@@ -71,14 +72,14 @@ impl Assets {
         let dir = locate()?;
         let names: Vec<String> = std::fs::read_dir(&dir)?
             .filter_map(std::result::Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         let rustdoc_version = Command::new("rustdoc")
             .arg("--version")
             .output()
             .ok()
-            .map_or_default(|o| {
-                String::from_utf8_lossy(&o.stdout)
+            .map_or_default(|output| {
+                String::from_utf8_lossy(&output.stdout)
                     .trim()
                     .trim_start_matches("rustdoc ")
                     .to_string()
@@ -101,7 +102,7 @@ impl Assets {
     pub fn copy_to(&self, output_dir: &Path) -> Result<usize> {
         let dest = output_dir.join("static.files");
         std::fs::create_dir_all(&dest)?;
-        let mut n = 0;
+        let mut copied = 0;
 
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
@@ -117,10 +118,10 @@ impl Assets {
 
             std::fs::copy(entry.path(), dest.join(&name))
                 .with_context(|| format!("copying {name}"))?;
-            n += 1;
+            copied += 1;
         }
 
-        Ok(n)
+        Ok(copied)
     }
 }
 

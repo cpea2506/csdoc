@@ -15,6 +15,7 @@ use crate::model::{self, Model};
 use crate::sig;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 #[derive(Default)]
 struct Builder {
@@ -45,10 +46,17 @@ impl Builder {
         if !self.names.contains(base) {
             return base.to_string();
         }
-        (2..)
-            .map(|suffix| format!("{base}{suffix}"))
-            .find(|candidate| !self.names.contains(candidate))
-            .unwrap()
+        let mut suffix = 2;
+
+        loop {
+            let candidate = format!("{base}{suffix}");
+
+            if !self.names.contains(&candidate) {
+                return candidate;
+            }
+
+            suffix += 1;
+        }
     }
 
     fn finish(self, extra: BTreeSet<String>) -> String {
@@ -65,7 +73,7 @@ impl Builder {
         );
 
         for namespace in &usings {
-            output.push_str(&format!("using {namespace};\n"));
+            let _ = writeln!(output, "using {namespace};");
         }
 
         if !usings.is_empty() {
@@ -78,7 +86,7 @@ impl Builder {
             let parameters: Vec<String> = self
                 .params
                 .iter()
-                .map(|(t, n)| format!("{t} {n}"))
+                .map(|(type_name, parameter_name)| format!("{type_name} {parameter_name}"))
                 .collect();
             let is_async = self.lines.iter().any(|line| line.contains("await "));
             let return_type = if is_async { "async Task" } else { "void" };
@@ -89,10 +97,11 @@ impl Builder {
                 ),
                 None => (String::new(), String::new()),
             };
-            output.push_str(&format!(
+            let _ = write!(
+                output,
                 "{return_type} Example{type_parameters}({}){where_clauses}\n{{\n",
                 parameters.join(", ")
-            ));
+            );
 
             for line in &self.lines {
                 if line.is_empty() {
@@ -155,6 +164,274 @@ fn primitive_keyword(full: &str) -> Option<&'static str> {
         "System.UIntPtr" => "nuint",
         _ => return None,
     })
+}
+
+/// A number that suits the parameter name: positions start at 0, counts are small,
+/// upper bounds are larger than lower bounds.
+fn integer_literal(lname: &str) -> &'static str {
+    if lname.contains("index")
+        || lname.contains("start")
+        || lname.contains("offset")
+        || lname == "position"
+    {
+        "0"
+    } else if lname.contains("count") || lname.contains("length") {
+        "2"
+    } else if lname.contains("exclusive")
+        || lname.contains("end")
+        || lname.contains("max")
+        || lname.contains("upper")
+        || lname == "to"
+    {
+        "10"
+    } else if lname.contains("inclusive")
+        || lname.contains("min")
+        || lname.contains("lower")
+        || lname == "from"
+    {
+        "0"
+    } else {
+        "1"
+    }
+}
+
+/// Hand-picked values for the arguments of well-known attributes, which already are valid
+/// attribute arguments (no need to test them as constants).
+fn known_attribute_argument(attribute: &str, parameter_name: &str) -> Option<String> {
+    Some(match (attribute, parameter_name) {
+        (name, "message") if name.starts_with("Obsolete") => "\"Use the new API instead.\"".into(),
+        ("RequiresUnreferencedCode" | "RequiresDynamicCode", "message") => {
+            "\"Uses reflection to read properties.\"".into()
+        }
+        ("RequiresAssemblyFiles", "message") => "\"Reads Assembly.Location.\"".into(),
+        ("RequiresPreviewFeatures", "message") => "\"This API is in preview.\"".into(),
+        ("UnsupportedOSPlatform", "message") => "\"Not available on this platform.\"".into(),
+        ("LibraryImport", "libraryName") | ("DllImport", "dllName") => "\"libc\"".into(),
+        ("JsonSerializable", "type") => "typeof(Person)".into(),
+        ("JsonConverter", "converterType") => "typeof(JsonStringEnumConverter)".into(),
+        ("GeneratedRegex", "matchTimeoutMilliseconds") => "1000".into(),
+        ("Conditional", "conditionString") => "\"DEBUG\"".into(),
+        ("DebuggerDisplay", "value") => "\"{Name}\"".into(),
+        ("InternalsVisibleTo", "assemblyName") => "\"MyApp.Tests\"".into(),
+        ("AttributeUsage", "validOn") => "AttributeTargets.Class".into(),
+        ("CallerArgumentExpression", "parameterName") => "\"condition\"".into(),
+        ("MethodImpl", "methodImplOptions") => "MethodImplOptions.AggressiveInlining".into(),
+        ("JsonDerivedType", "derivedType") => "typeof(Dog)".into(),
+        ("JsonDerivedType", "typeDiscriminator") => "\"dog\"".into(),
+        ("MemberNotNull", "member") => "nameof(Name)".into(),
+        ("StringSyntax", "syntax") => "StringSyntaxAttribute.Regex".into(),
+        ("JSImport", "functionName") => "\"globalThis.console.log\"".into(),
+        ("Experimental", "diagnosticId") => "\"MYLIB001\"".into(),
+        (_, "category") if attribute.contains("SuppressMessage") => "\"Trimming\"".into(),
+        (_, "checkId") if attribute.contains("SuppressMessage") => {
+            "\"IL2026:RequiresUnreferencedCode\"".into()
+        }
+        _ => return None,
+    })
+}
+
+/// The complete example for attributes that are used one way only (`[GeneratedRegex]` on a
+/// partial property, `[Flags]` on an enum, ...). `attr` is the attribute as applied,
+/// e.g. `[Flags]`. Returns `None` for every other attribute.
+fn attribute_template(attribute: &str, attr: &str, builder: &mut Builder) -> Option<String> {
+    Some(match attribute {
+        "GeneratedRegex" => format!(
+            "Console.WriteLine(Patterns.Digits.IsMatch(\"Order 42\"));\n\npartial class Patterns\n{{\n    {attr}\n    internal static partial Regex Digits {{ get; }}\n}}"
+        ),
+        "LibraryImport" => format!(
+            "Console.WriteLine(Native.getpid());\n\npartial class Native\n{{\n    {attr}\n    internal static partial int getpid();\n}}"
+        ),
+        "DllImport" => format!(
+            "Console.WriteLine(Native.getpid());\n\nstatic class Native\n{{\n    {attr}\n    internal static extern int getpid();\n}}"
+        ),
+        "JsonSerializable" => {
+            builder.usings.insert("System.Text.Json");
+            format!(
+                "var json = JsonSerializer.Serialize(new Person(\"Alice\"), AppJsonContext.Default.Person);\nConsole.WriteLine(json);\n\nrecord Person(string Name);\n\n{attr}\npartial class AppJsonContext : JsonSerializerContext\n{{\n}}"
+            )
+        }
+        "JsonConverter" => {
+            format!("class Order\n{{\n    {attr}\n    public DayOfWeek Day {{ get; set; }}\n}}")
+        }
+        "Conditional" => format!(
+            "Log(\"Starting\");\n\n{attr}\nstatic void Log(string message) => Console.WriteLine(message);"
+        ),
+        "CallerMemberName" | "CallerFilePath" => format!(
+            "Log(\"Saved\");\n\nstatic void Log(string message, {attr} string source = \"\")\n    => Console.WriteLine($\"{{source}}: {{message}}\");"
+        ),
+        "CallerLineNumber" => format!(
+            "Log(\"Saved\");\n\nstatic void Log(string message, {attr} int line = 0)\n    => Console.WriteLine($\"line {{line}}: {{message}}\");"
+        ),
+        "CallerArgumentExpression" => format!(
+            "Check(1 + 1 == 3);\n\nstatic void Check(bool condition, {attr} string expression = \"\")\n{{\n    if (!condition)\n    {{\n        Console.WriteLine($\"Failed: {{expression}}\");\n    }}\n}}"
+        ),
+        "Flags" => format!(
+            "var access = Permissions.Read | Permissions.Write;\nConsole.WriteLine(access);\n\n{attr}\nenum Permissions\n{{\n    None = 0,\n    Read = 1,\n    Write = 2,\n    Execute = 4,\n}}"
+        ),
+        "NotNullWhen" | "MaybeNullWhen" => {
+            let ty = if attribute == "NotNullWhen" {
+                "string?"
+            } else {
+                "string"
+            };
+            format!(
+                "if (TryFind(\"Alice\", out var name))\n{{\n    Console.WriteLine(name.Length);\n}}\n\nstatic bool TryFind(string key, {attr} out {ty} value)\n{{\n    value = key == \"Alice\" ? \"Alice Smith\" : null;\n    return value != null;\n}}"
+            )
+        }
+        "MemberNotNull" => format!(
+            "class Person\n{{\n    public string? Name {{ get; private set; }}\n\n    {attr}\n    public void Load() => Name = \"Alice\";\n}}"
+        ),
+        "JsonDerivedType" => format!(
+            "{attr}\nclass Animal\n{{\n    public string Name {{ get; set; }}\n}}\n\nclass Dog : Animal\n{{\n}}"
+        ),
+        "StringSyntax" => {
+            builder.usings.insert("System.Text.RegularExpressions");
+            format!(
+                "Console.WriteLine(IsMatch(\"Order 42\", @\"\\d+\"));\n\nstatic bool IsMatch(string input, {attr} string pattern)\n    => Regex.IsMatch(input, pattern);"
+            )
+        }
+        "JSImport" => format!(
+            "partial class Interop\n{{\n    {attr}\n    internal static partial void Log(string message);\n}}"
+        ),
+        "JSExport" => format!(
+            "partial class Interop\n{{\n    {attr}\n    internal static string Greet(string name) => $\"Hello, {{name}}!\";\n}}"
+        ),
+        "ThreadStatic" => format!(
+            "class RequestContext\n{{\n    {attr}\n    private static int requestCount;\n}}"
+        ),
+        "AttributeUsage" => {
+            format!("{attr}\nclass AuditAttribute : Attribute\n{{\n}}")
+        }
+        "DebuggerDisplay" => {
+            format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
+        }
+        "ModuleInitializer" => format!(
+            "static class Startup\n{{\n    {attr}\n    internal static void Init() => Console.WriteLine(\"Loaded\");\n}}"
+        ),
+        _ => return None,
+    })
+}
+
+/// The result of looking a type up among the generic types that have a ready-made value.
+enum GenericValue {
+    NotGeneric,
+    /// A known generic type; the value is `None` if one of its arguments has no value.
+    Known(Option<String>),
+}
+
+/// The static abstract members of an interface are called through a generic wrapper method:
+/// `void Example<TSelf>() where TSelf : IFoo<TSelf>`.
+struct GenericSelf {
+    /// The type parameter list, e.g. `TSelf` or `TSelf, TOther`.
+    type_parameters: String,
+    where_clauses: String,
+    /// The first type parameter; the call is made on it.
+    first: String,
+}
+
+/// How a member is reached when it is not simply called on a variable.
+struct CallTarget {
+    /// For an explicit interface implementation: (interface type, member name).
+    explicit: Option<(String, String)>,
+    generic_self: Option<GenericSelf>,
+}
+
+/// How one member is called: its arguments and receiver, shared by every kind of member.
+struct CallSite<'m> {
+    member: &'m EcmaMember,
+    /// The arguments as written in the call (`out var x`, `ref y`, `1`, ...).
+    arguments: Vec<String>,
+    /// Variables for `out` parameters as (name, full type name); printed after the call.
+    out_variables: Vec<(String, String)>,
+    /// Variables declared for arguments as (name, C# type); printed after calls that change them.
+    local_arguments: Vec<(String, String)>,
+    /// The first argument of an extension method, which is the receiver.
+    extension_receiver: Option<String>,
+    /// For an explicit interface implementation: (interface type, member name).
+    explicit: Option<(String, String)>,
+    generic_self: Option<GenericSelf>,
+    is_static: bool,
+    type_name: String,
+    /// The member name as written at the call site.
+    call_name: String,
+    /// The receiver variable, filled in the first time it is needed.
+    receiver_variable: RefCell<Option<String>>,
+}
+
+impl CallSite<'_> {
+    fn joined_arguments(&self) -> String {
+        self.arguments.join(", ")
+    }
+
+    /// True when the member is called on a receiver variable that the example declares.
+    fn has_plain_receiver(&self) -> bool {
+        self.extension_receiver.is_none()
+            && self.generic_self.is_none()
+            && self.explicit.is_none()
+            && !self.is_static
+            && self.member.kind != MemberKind::Constructor
+    }
+}
+
+/// Parameters the example cannot write down: pointers, `TypedReference` and similar.
+fn has_unsupported_parameters(member: &EcmaMember) -> bool {
+    member.param_types.iter().any(|parameter_type| {
+        parameter_type.contains('*')
+            || parameter_type.contains("TypedReference")
+            || parameter_type.contains("ArgIterator")
+            || parameter_type.contains("RuntimeArgumentHandle")
+    }) || member.signature.contains("__arglist")
+        || member
+            .return_type
+            .as_deref()
+            .is_some_and(|return_type_name| return_type_name.contains('*'))
+}
+
+/// Methods that look for an item and report when it is missing.
+const SEARCH_METHODS: [&str; 8] = [
+    "IndexOf",
+    "LastIndexOf",
+    "Contains",
+    "ContainsKey",
+    "Remove",
+    "Find",
+    "FindIndex",
+    "Exists",
+];
+
+/// The C# operator for an `op_` name (`Addition` -> `+`), or "" if it is not a binary one.
+fn binary_operator(operator_name: &str) -> &'static str {
+    match operator_name {
+        "Addition" => "+",
+        "Subtraction" => "-",
+        "Multiply" => "*",
+        "Division" => "/",
+        "Modulus" => "%",
+        "Equality" => "==",
+        "Inequality" => "!=",
+        "LessThan" => "<",
+        "GreaterThan" => ">",
+        "LessThanOrEqual" => "<=",
+        "GreaterThanOrEqual" => ">=",
+        "BitwiseAnd" => "&",
+        "BitwiseOr" => "|",
+        "ExclusiveOr" => "^",
+        "LeftShift" => "<<",
+        "RightShift" => ">>",
+        "UnsignedRightShift" => ">>>",
+        _ => "",
+    }
+}
+
+/// The C# operator for an `op_` name (`UnaryNegation` -> `-`), or "" if it is not a unary one.
+fn unary_operator(operator_name: &str) -> &'static str {
+    match operator_name {
+        "UnaryNegation" => "-",
+        "UnaryPlus" => "+",
+        "LogicalNot" => "!",
+        "OnesComplement" => "~",
+        _ => "",
+    }
 }
 
 fn safe_name(name: &str) -> String {
@@ -283,9 +560,9 @@ fn param_modifiers(signature: &str, count: usize) -> Vec<&'static str> {
 /// Top-level generic arguments: `Func<int, bool>` -> (`Func`, [`int`, `bool`]).
 fn generic_args(csharp_type: &str) -> (&str, Vec<String>) {
     match (csharp_type.find('<'), csharp_type.rfind('>')) {
-        (Some(open), Some(builder)) if builder > open && builder == csharp_type.len() - 1 => (
+        (Some(open), Some(close)) if close > open && close == csharp_type.len() - 1 => (
             &csharp_type[..open],
-            split_top(&csharp_type[open + 1..builder]),
+            split_top(&csharp_type[open + 1..close]),
         ),
         _ => (csharp_type, Vec::new()),
     }
@@ -355,7 +632,7 @@ impl<'a> ExampleGenerator<'a> {
         let name = &self.ecma_type.name;
 
         match (name.find('<'), name.rfind('>')) {
-            (Some(open), Some(builder)) if builder > open => split_top(&name[open + 1..builder])
+            (Some(open), Some(close)) if close > open => split_top(&name[open + 1..close])
                 .into_iter()
                 .map(|parameter| {
                     parameter
@@ -391,7 +668,7 @@ impl<'a> ExampleGenerator<'a> {
         {
             Some(clause) => {
                 if !clause.split([',', ':']).any(|part| part.trim() == iface) {
-                    clause.push_str(&format!(", {iface}"));
+                    let _ = write!(clause, ", {iface}");
                 }
             }
             None => clauses.insert(0, format!("{first} : {iface}")),
@@ -562,94 +839,117 @@ impl<'a> ExampleGenerator<'a> {
             return self.value(inner, None, name, builder);
         }
 
-        let int_lit = || {
-            if lname.contains("index")
-                || lname.contains("start")
-                || lname.contains("offset")
-                || lname == "position"
-            {
-                "0"
-            } else if lname.contains("count") || lname.contains("length") {
-                "2"
-            } else if lname.contains("exclusive")
-                || lname.contains("end")
-                || lname.contains("max")
-                || lname.contains("upper")
-                || lname == "to"
-            {
-                "10"
-            } else if lname.contains("inclusive")
-                || lname.contains("min")
-                || lname.contains("lower")
-                || lname == "from"
-            {
-                "0"
-            } else {
-                "1"
+        if let Some(literal) = self.literal_value(csharp_type, &lname, builder) {
+            return Some(literal);
+        }
+
+        // Arrays.
+        if let Some(elem) = csharp_type.strip_suffix("[]") {
+            if elem.contains('[') {
+                return None;
             }
-        };
+
+            return self.collection(elem, name, builder);
+        }
+
+        if csharp_type.contains("[,") {
+            return None;
+        }
+
+        let (base, args) = generic_args(csharp_type);
+
+        if let GenericValue::Known(value) = self.generic_value(base, &args, &lname, name, builder) {
+            return value;
+        }
+
+        if let Some(full) = full {
+            if let Some(enum_value) = self.enum_first_value(full) {
+                return Some(enum_value);
+            }
+
+            if self.kind_of(full) == Some(TypeKind::Struct) && !csharp_type.contains("Span") {
+                return Some("default".into());
+            }
+        }
+
+        None
+    }
+
+    /// Literal values for numbers, strings and well-known library types. `lname` is the
+    /// lowercased parameter name, which picks the number or text (`index` -> 0, `path` -> a file).
+    fn literal_value(
+        &self,
+        csharp_type: &str,
+        lname: &str,
+        builder: &mut Builder,
+    ) -> Option<String> {
         let literal = match csharp_type {
             "int" | "long" | "short" | "uint" | "ulong" | "ushort" | "byte" | "sbyte" | "nint"
-            | "nuint" => int_lit().to_string(),
+            | "nuint" | "Int128" | "UInt128" => integer_literal(lname).to_string(),
             "double" => "1.5".into(),
             "float" => "1.5f".into(),
             "decimal" => "1.5m".into(),
             "bool" => "true".into(),
             "char" => "'a'".into(),
             "object" => "new object()".into(),
-            "string" => {
-                let sample = self.parse_sample();
+            "string" => self.string_literal(lname),
+            _ => return Self::well_known_value(csharp_type, builder),
+        };
 
-                if let Some((text, _)) = sample.filter(|_| {
-                    matches!(
-                        lname.as_str(),
-                        "s" | "input"
-                            | "value"
-                            | "text"
-                            | "str"
-                            | "utf8text"
-                            | "ipstring"
-                            | "ipspan"
-                    )
-                }) {
-                    format!("\"{text}\"")
-                } else if let Some((_, format)) =
-                    sample.filter(|(_, f)| !f.is_empty() && lname == "format")
-                {
-                    format!("\"{format}\"")
-                } else if lname == "message" {
-                    "\"Something went wrong.\"".into()
-                } else if lname.contains("searchpattern") {
-                    "\"*.txt\"".into()
-                } else if lname == "pattern" {
-                    "@\"\\d+\"".into()
-                } else if lname == "json" {
-                    "\"{\\\"name\\\":\\\"Alice\\\"}\"".into()
-                } else if lname == "culturename" || lname == "culture" {
-                    "\"en-US\"".into()
-                } else if lname.starts_with("host") {
-                    "\"localhost\"".into()
-                } else if lname.contains("path") || lname.contains("file") {
-                    "\"example.txt\"".into()
-                } else if lname.contains("format") {
-                    "\"{0}\"".into()
-                } else if lname.contains("uri") || lname.contains("url") {
-                    "\"https://example.com\"".into()
-                } else if lname.contains("separator") || lname.contains("delimiter") {
-                    "\",\"".into()
-                } else if lname.contains("name") {
-                    "\"name\"".into()
-                } else {
-                    "\"text\"".into()
-                }
-            }
+        Some(literal)
+    }
+
+    /// Text for a `string` parameter, chosen by what its name suggests.
+    fn string_literal(&self, lname: &str) -> String {
+        let sample = self.parse_sample();
+
+        if let Some((text, _)) = sample.filter(|_| {
+            matches!(
+                lname,
+                "s" | "input" | "value" | "text" | "str" | "utf8text" | "ipstring" | "ipspan"
+            )
+        }) {
+            format!("\"{text}\"")
+        } else if let Some((_, format)) =
+            sample.filter(|(_, format_text)| !format_text.is_empty() && lname == "format")
+        {
+            format!("\"{format}\"")
+        } else if lname == "message" {
+            "\"Something went wrong.\"".into()
+        } else if lname.contains("searchpattern") {
+            "\"*.txt\"".into()
+        } else if lname == "pattern" {
+            "@\"\\d+\"".into()
+        } else if lname == "json" {
+            "\"{\\\"name\\\":\\\"Alice\\\"}\"".into()
+        } else if lname == "culturename" || lname == "culture" {
+            "\"en-US\"".into()
+        } else if lname.starts_with("host") {
+            "\"localhost\"".into()
+        } else if lname.contains("path") || lname.contains("file") {
+            "\"example.txt\"".into()
+        } else if lname.contains("format") {
+            "\"{0}\"".into()
+        } else if lname.contains("uri") || lname.contains("url") {
+            "\"https://example.com\"".into()
+        } else if lname.contains("separator") || lname.contains("delimiter") {
+            "\",\"".into()
+        } else if lname.contains("name") {
+            "\"name\"".into()
+        } else {
+            "\"text\"".into()
+        }
+    }
+
+    /// Ready-made values for common library types. Some need a `using` directive.
+    fn well_known_value(csharp_type: &str, builder: &mut Builder) -> Option<String> {
+        Some(match csharp_type {
             "TimeSpan" => "TimeSpan.FromSeconds(1)".into(),
             "DateTime" => "DateTime.Now".into(),
             "DateTimeOffset" => "DateTimeOffset.Now".into(),
             "DateOnly" => "DateOnly.FromDateTime(DateTime.Today)".into(),
             "TimeOnly" => "TimeOnly.FromDateTime(DateTime.Now)".into(),
             "Guid" => "Guid.NewGuid()".into(),
-            "Int128" | "UInt128" => int_lit().to_string(),
             "Half" => "(Half)1.5".into(),
             "NFloat" => "(NFloat)1.5".into(),
             "Complex" => "new Complex(1, 2)".into(),
@@ -694,41 +994,35 @@ impl<'a> ExampleGenerator<'a> {
                 builder.usings.insert("System.IO");
                 "new StringWriter()".into()
             }
-            _ => String::new(),
-        };
+            _ => return None,
+        })
+    }
 
-        if !literal.is_empty() {
-            return Some(literal);
-        }
-
-        // Arrays.
-        if let Some(elem) = csharp_type.strip_suffix("[]") {
-            if elem.contains('[') {
-                return None;
-            }
-
-            return self.collection(elem, name, builder);
-        }
-
-        if csharp_type.contains("[,") {
-            return None;
-        }
-
-        let (base, args) = generic_args(csharp_type);
-
-        match (base, args.len()) {
-            ("Vector64" | "Vector128" | "Vector256" | "Vector512" | "Vector", 1) => {
-                let element_value = self.value(&args[0], None, name, builder)?;
-
-                return Some(if base == "Vector" {
-                    format!("new Vector<{}>({element_value})", args[0])
-                } else {
-                    format!("{base}.Create<{}>({element_value})", args[0])
-                });
-            }
-            ("ReadOnlySpan", 1) if args[0] == "byte" && lname.starts_with("utf8") => {
-                return Some(format!("{}u8", self.value("string", None, name, builder)?));
-            }
+    /// Values for generic types (`List<int>`, `Func<int, bool>`, ...).
+    ///
+    /// Returns `NotGeneric` when `base` is not a generic type this knows. `Known(None)` means it
+    /// is, but an argument could not be given a value, so the caller must not try anything else.
+    fn generic_value(
+        &self,
+        base: &str,
+        args: &[String],
+        lname: &str,
+        name: &str,
+        builder: &mut Builder,
+    ) -> GenericValue {
+        let value = match (base, args.len()) {
+            ("Vector64" | "Vector128" | "Vector256" | "Vector512" | "Vector", 1) => self
+                .value(&args[0], None, name, builder)
+                .map(|element_value| {
+                    if base == "Vector" {
+                        format!("new Vector<{}>({element_value})", args[0])
+                    } else {
+                        format!("{base}.Create<{}>({element_value})", args[0])
+                    }
+                }),
+            ("ReadOnlySpan", 1) if args[0] == "byte" && lname.starts_with("utf8") => self
+                .value("string", None, name, builder)
+                .map(|text| format!("{text}u8")),
             (
                 "IEnumerable"
                 | "IList"
@@ -742,93 +1036,81 @@ impl<'a> ExampleGenerator<'a> {
                 1,
             ) => {
                 if base == "ReadOnlySpan" && args[0] == "char" {
-                    return self.value("string", None, name, builder);
+                    self.value("string", None, name, builder)
+                } else {
+                    self.collection(&args[0], name, builder)
                 }
-
-                return self.collection(&args[0], name, builder);
             }
             ("Memory" | "ReadOnlyMemory" | "ArraySegment", 1) => {
-                let items = self.collection(&args[0], name, builder)?;
-
-                return Some(format!(
-                    "new {}[] {{ {} }}",
-                    args[0],
-                    items.trim_start_matches('[').trim_end_matches(']')
-                ));
+                self.collection(&args[0], name, builder).map(|items| {
+                    format!(
+                        "new {}[] {{ {} }}",
+                        args[0],
+                        items.trim_start_matches('[').trim_end_matches(']')
+                    )
+                })
             }
-            ("Dictionary" | "IDictionary" | "IReadOnlyDictionary", 2) => {
-                let key_value = self.value(&args[0], None, "key", builder)?;
-                let item_value = self.value(&args[1], None, "value", builder)?;
-
-                return Some(format!(
-                    "new Dictionary<{}, {}> {{ [{key_value}] = {item_value} }}",
-                    args[0], args[1]
-                ));
-            }
+            ("Dictionary" | "IDictionary" | "IReadOnlyDictionary", 2) => self
+                .value(&args[0], None, "key", builder)
+                .and_then(|key_value| {
+                    self.value(&args[1], None, "value", builder)
+                        .map(|item_value| {
+                            format!(
+                                "new Dictionary<{}, {}> {{ [{key_value}] = {item_value} }}",
+                                args[0], args[1]
+                            )
+                        })
+                }),
             ("KeyValuePair", 2) => {
-                let key_value = self.value(&args[0], None, "key", builder)?;
-                let item_value = self.value(&args[1], None, "value", builder)?;
-
-                return Some(format!(
-                    "new KeyValuePair<{}, {}>({key_value}, {item_value})",
-                    args[0], args[1]
-                ));
+                self.value(&args[0], None, "key", builder)
+                    .and_then(|key_value| {
+                        self.value(&args[1], None, "value", builder)
+                            .map(|item_value| {
+                                format!(
+                                    "new KeyValuePair<{}, {}>({key_value}, {item_value})",
+                                    args[0], args[1]
+                                )
+                            })
+                    })
             }
             ("Task" | "ValueTask", 1) => {
-                let result_value = self.value(&args[0], None, name, builder)?;
-
-                return Some(if base == "Task" {
-                    format!("Task.FromResult({result_value})")
-                } else {
-                    format!("ValueTask.FromResult({result_value})")
-                });
+                self.value(&args[0], None, name, builder)
+                    .map(|result_value| {
+                        if base == "Task" {
+                            format!("Task.FromResult({result_value})")
+                        } else {
+                            format!("ValueTask.FromResult({result_value})")
+                        }
+                    })
             }
-            ("Nullable", 1) => return self.value(&args[0], None, name, builder),
-            ("IComparer" | "Comparer", 1) => return Some(format!("Comparer<{}>.Default", args[0])),
+            ("Nullable", 1) => self.value(&args[0], None, name, builder),
+            ("IComparer" | "Comparer", 1) => Some(format!("Comparer<{}>.Default", args[0])),
             ("IEqualityComparer" | "EqualityComparer", 1) => {
-                return Some(format!("EqualityComparer<{}>.Default", args[0]));
+                Some(format!("EqualityComparer<{}>.Default", args[0]))
             }
             ("Func", arity) if arity >= 1 => {
-                if let Some(lambda) = Self::func_lambda(&args[..arity - 1], &args[arity - 1]) {
-                    return Some(lambda);
-                }
-
-                let return_type = self.value(&args[arity - 1], None, "result", builder)?;
-
-                return Some(format!("{} => {return_type}", lambda_params(arity - 1)));
+                Self::func_lambda(&args[..arity - 1], &args[arity - 1]).or_else(|| {
+                    self.value(&args[arity - 1], None, "result", builder)
+                        .map(|return_value| {
+                            format!("{} => {return_value}", lambda_params(arity - 1))
+                        })
+                })
             }
-            ("Action", arity) => return Some(format!("{} => {{ }}", lambda_params(arity))),
-            ("Predicate", 1) => return Some(Self::predicate(&args[0], false)),
-            ("Comparison", 1) => {
-                return Some(match args[0].as_str() {
-                    "int" | "string" => "(x, y) => y.CompareTo(x)".into(),
-                    _ => "(x, y) => 0".into(),
-                });
-            }
-            ("Converter", 2) => {
-                if let Some(lambda) = Self::func_lambda(&args[..1], &args[1]) {
-                    return Some(lambda);
-                }
+            ("Action", arity) => Some(format!("{} => {{ }}", lambda_params(arity))),
+            ("Predicate", 1) => Some(Self::predicate(&args[0], false)),
+            ("Comparison", 1) => Some(match args[0].as_str() {
+                "int" | "string" => "(x, y) => y.CompareTo(x)".into(),
+                _ => "(x, y) => 0".into(),
+            }),
+            ("Converter", 2) => Self::func_lambda(&args[..1], &args[1]).or_else(|| {
+                self.value(&args[1], None, "result", builder)
+                    .map(|return_value| format!("x => {return_value}"))
+            }),
+            ("EventHandler", 1) => Some("(sender, e) => { }".into()),
+            _ => return GenericValue::NotGeneric,
+        };
 
-                let return_type = self.value(&args[1], None, "result", builder)?;
-
-                return Some(format!("x => {return_type}"));
-            }
-            ("EventHandler", 1) => return Some("(sender, e) => { }".into()),
-            _ => {}
-        }
-
-        if let Some(full) = full {
-            if let Some(enum_value) = self.enum_first_value(full) {
-                return Some(enum_value);
-            }
-
-            if self.kind_of(full) == Some(TypeKind::Struct) && !csharp_type.contains("Span") {
-                return Some("default".into());
-            }
-        }
-
-        None
+        GenericValue::Known(value)
     }
 
     fn collection(&self, elem: &str, name: &str, builder: &mut Builder) -> Option<String> {
@@ -862,7 +1144,9 @@ impl<'a> ExampleGenerator<'a> {
 
         if elem == "string"
             && name == "formats"
-            && let Some((_, format)) = self.parse_sample().filter(|(_, f)| !f.is_empty())
+            && let Some((_, format)) = self
+                .parse_sample()
+                .filter(|(_, format_text)| !format_text.is_empty())
         {
             return Some(format!("[\"{format}\"]"));
         }
@@ -1037,8 +1321,7 @@ impl<'a> ExampleGenerator<'a> {
                 (["string"], "int") => "x => x.Length",
                 (["string"], "string") => "x => x.ToUpper()",
                 (["int", "int"] | ["string", "string"], "bool") => "(x, y) => x == y",
-                (["int", "int"], "int") => "(x, y) => x + y",
-                (["string", "string"], "string") => "(x, y) => x + y",
+                (["int", "int"], "int") | (["string", "string"], "string") => "(x, y) => x + y",
                 _ => return None,
             }
             .into(),
@@ -1100,6 +1383,66 @@ impl<'a> ExampleGenerator<'a> {
             return None;
         }
 
+        let CallTarget {
+            explicit,
+            generic_self,
+        } = self.call_target(member)?;
+
+        if has_unsupported_parameters(member) {
+            return None;
+        }
+
+        let mut builder = Builder::default();
+
+        if let Some(generic_self) = &generic_self {
+            builder.generic = Some((
+                generic_self.type_parameters.clone(),
+                generic_self.where_clauses.clone(),
+            ));
+        }
+
+        let site = self.call_site(member, edge, explicit, generic_self, &mut builder);
+
+        // Declared before the call, so setup and call can be told apart (and, for an edge
+        // case, the receiver stays outside the `try` block).
+        if site.has_plain_receiver() {
+            self.receiver_name(&site, &mut builder);
+        }
+
+        let call_start = builder.lines.len();
+
+        match member.kind {
+            MemberKind::Constructor => self.constructor_call(&site, &mut builder),
+            MemberKind::Method => self.method_call(&site, &mut builder),
+            MemberKind::Property => self.property_call(&site, &mut builder)?,
+            MemberKind::Field => self.field_access(&site, &mut builder),
+            MemberKind::Event => self.event_subscription(&site, &mut builder)?,
+            MemberKind::Operator => self.operator_call(&site, &mut builder)?,
+        }
+
+        // Out variables are the other half of every `Try...` result.
+        for (name, full) in &site.out_variables {
+            self.show(&mut builder, name, Some(full));
+        }
+
+        if let Some(edge_case) = edge
+            && let Some(catch) = &edge_case.catch
+        {
+            self.wrap_in_try_catch(&mut builder, call_start, edge_case, catch)?;
+        }
+
+        // Separate the setup from the call with a blank line.
+        if call_start > 0 && builder.lines.len() > call_start {
+            builder.lines.insert(call_start, String::new());
+        }
+
+        Some(builder)
+    }
+
+    /// How the member is reached: through a cast to its interface (explicit implementation)
+    /// or through a constrained type parameter (static abstract interface member).
+    /// Returns `None` when the member cannot be shown at all.
+    fn call_target(&self, member: &EcmaMember) -> Option<CallTarget> {
         // Explicit interface implementations are called through a cast to the interface.
         let explicit = if member.is_explicit_impl() {
             if member.signature.contains("static ") {
@@ -1143,42 +1486,37 @@ impl<'a> ExampleGenerator<'a> {
                 .borrow_mut()
                 .extend(type_parameters.iter().cloned());
             let where_clauses = self.static_interface_where_clauses(&type_parameters[0]);
-            generic_self = Some((
-                type_parameters.join(", "),
+            generic_self = Some(GenericSelf {
+                type_parameters: type_parameters.join(", "),
                 where_clauses,
-                type_parameters[0].clone(),
-            ));
+                first: type_parameters[0].clone(),
+            });
         }
 
-        if member.param_types.iter().any(|parameter_type| {
-            parameter_type.contains('*')
-                || parameter_type.contains("TypedReference")
-                || parameter_type.contains("ArgIterator")
-                || parameter_type.contains("RuntimeArgumentHandle")
-        }) || member.signature.contains("__arglist")
-            || member
-                .return_type
-                .as_deref()
-                .is_some_and(|return_type_name| return_type_name.contains('*'))
-        {
-            return None;
-        }
+        Some(CallTarget {
+            explicit,
+            generic_self,
+        })
+    }
 
-        let mut builder = Builder::default();
-
-        if let Some((type_parameters, where_clauses, _)) = &generic_self {
-            builder.generic = Some((type_parameters.clone(), where_clauses.clone()));
-        }
-
+    /// Work out the call arguments, declaring a variable for each one that is not a literal.
+    fn call_site<'m>(
+        &self,
+        member: &'m EcmaMember,
+        edge: Option<&Edge>,
+        explicit: Option<(String, String)>,
+        generic_self: Option<GenericSelf>,
+        builder: &mut Builder,
+    ) -> CallSite<'m> {
         let mods = param_modifiers(&member.signature, member.param_types.len());
         let is_static = member.signature.contains("static ")
             || member.signature.contains(" const ")
             || self.ecma_type.kind == TypeKind::Enum;
-        let mut args = Vec::new();
-        let mut ext_receiver = None;
+        let mut arguments = Vec::new();
+        let mut extension_receiver = None;
         // `out` variables and local arguments, printed after the call.
-        let mut outs: Vec<(String, String)> = Vec::new();
-        let mut locals: Vec<(String, String)> = Vec::new();
+        let mut out_variables: Vec<(String, String)> = Vec::new();
+        let mut local_arguments: Vec<(String, String)> = Vec::new();
 
         for (index, (pname, full)) in member
             .param_names
@@ -1192,12 +1530,12 @@ impl<'a> ExampleGenerator<'a> {
 
             if modifier == "out" {
                 builder.names.insert(name.clone());
-                args.push(format!("out var {name}"));
-                outs.push((name, full.clone()));
+                arguments.push(format!("out var {name}"));
+                out_variables.push((name, full.clone()));
                 continue;
             }
 
-            let mut argument = self.value(&csharp_type, Some(full), pname, &mut builder);
+            let mut argument = self.value(&csharp_type, Some(full), pname, builder);
 
             if let Some(edge_case) = edge
                 && edge_case.param.as_deref() == Some(pname.as_str())
@@ -1217,7 +1555,7 @@ impl<'a> ExampleGenerator<'a> {
                     || literal == "false"
                     || (member.param_types.len() > 1 && is_numeric_literal(&literal));
                 let is_indexer = member.signature.contains("this[");
-                args.push(if named && !is_indexer {
+                arguments.push(if named && !is_indexer {
                     format!("{name}: {literal}")
                 } else {
                     literal
@@ -1226,323 +1564,322 @@ impl<'a> ExampleGenerator<'a> {
             }
 
             if argument.is_some() {
-                locals.push((name.clone(), csharp_type.clone()));
+                local_arguments.push((name.clone(), csharp_type.clone()));
             }
 
             builder.declare(&csharp_type, &name, argument);
 
             match modifier {
-                "ref" => args.push(format!("ref {name}")),
-                "this" if index == 0 => ext_receiver = Some(name),
-                _ => args.push(name),
+                "ref" => arguments.push(format!("ref {name}")),
+                "this" if index == 0 => extension_receiver = Some(name),
+                _ => arguments.push(name),
             }
         }
 
-        let type_name = self.own_csharp_type();
-        // One receiver variable per example, declared the first time it is needed.
-        let recv_name: RefCell<Option<String>> = RefCell::new(None);
-        let receiver = |builder: &mut Builder| -> String {
-            if let Some(receiver_name) = &ext_receiver {
-                receiver_name.clone()
-            } else if let Some((_, _, first)) = &generic_self {
-                first.clone()
-            } else if is_static {
-                type_name.clone()
-            } else {
-                let receiver_name = recv_name
-                    .borrow_mut()
-                    .get_or_insert_with(|| self.receiver(builder))
-                    .clone();
+        // Member name as written at the call site.
+        let call_name: String = explicit.as_ref().map_or_else(
+            || base_name(&member.name).to_string(),
+            |(_, name)| name.clone(),
+        );
 
-                match &explicit {
-                    Some((iface, _)) => format!("(({iface}){receiver_name})"),
-                    None => receiver_name,
+        CallSite {
+            member,
+            arguments,
+            out_variables,
+            local_arguments,
+            extension_receiver,
+            explicit,
+            generic_self,
+            is_static,
+            type_name: self.own_csharp_type(),
+            call_name,
+            receiver_variable: RefCell::new(None),
+        }
+    }
+
+    /// The expression the member is called on: a type name for static members, the extension
+    /// method's first argument, or a receiver variable declared the first time it is needed.
+    fn receiver_name(&self, site: &CallSite, builder: &mut Builder) -> String {
+        if let Some(receiver_name) = &site.extension_receiver {
+            receiver_name.clone()
+        } else if let Some(generic_self) = &site.generic_self {
+            generic_self.first.clone()
+        } else if site.is_static {
+            site.type_name.clone()
+        } else {
+            let receiver_name = site
+                .receiver_variable
+                .borrow_mut()
+                .get_or_insert_with(|| self.receiver(builder))
+                .clone();
+
+            match &site.explicit {
+                Some((iface, _)) => format!("(({iface}){receiver_name})"),
+                None => receiver_name,
+            }
+        }
+    }
+
+    fn constructor_call(&self, site: &CallSite, builder: &mut Builder) {
+        let variable = builder.unique(&camel(&self.simple()));
+        builder.names.insert(variable.clone());
+        builder.lines.push(format!(
+            "var {variable} = new {}({});",
+            site.type_name,
+            site.joined_arguments()
+        ));
+        self.show_new(builder, &variable);
+    }
+
+    fn method_call(&self, site: &CallSite, builder: &mut Builder) {
+        let member = site.member;
+        let call_name = &site.call_name;
+        let receiver_name = self.receiver_name(site, builder);
+        let call = format!(
+            "{receiver_name}.{call_name}{}({})",
+            self.explicit_type_args(member),
+            site.joined_arguments()
+        );
+        let call = if member.signature.contains(" async ")
+            || member
+                .return_type
+                .as_deref()
+                .is_some_and(|return_type_name| {
+                    return_type_name.starts_with("System.Threading.Tasks.Task")
+                        || return_type_name.starts_with("System.Threading.Tasks.ValueTask")
+                }) {
+            format!("await {call}")
+        } else {
+            call
+        };
+
+        if member.return_type.is_some()
+            && !member
+                .return_type
+                .as_deref()
+                .is_some_and(|return_type_name| {
+                    return_type_name == "System.Threading.Tasks.Task"
+                        || return_type_name == "System.Threading.Tasks.ValueTask"
+                })
+        {
+            let result_variable = builder.unique(&Self::result_variable_base(member, call_name));
+            builder
+                .lines
+                .push(format!("var {result_variable} = {call};"));
+            self.show(builder, &result_variable, member.return_type.as_deref());
+        } else {
+            builder.lines.push(format!("{call};"));
+        }
+
+        // Show what the call changed: the receiver, or an array it filled.
+        if site.has_plain_receiver()
+            && (member.return_type.is_none() || is_mutator(call_name))
+            && let Some(receiver_name) = site.receiver_variable.borrow().as_deref()
+        {
+            Self::show_contents(builder, receiver_name, &site.type_name);
+        }
+
+        if is_mutator(call_name) {
+            for (name, csharp_type) in &site.local_arguments {
+                if csharp_type.ends_with("[]") {
+                    Self::show_contents(builder, name, csharp_type);
                 }
+            }
+        }
+    }
+
+    /// The name for the variable that holds a method's result. Factory-style methods are
+    /// named after what they return: `var hashSet = ImmutableHashSet.Create(1);`.
+    fn result_variable_base(member: &EcmaMember, call_name: &str) -> String {
+        let factory = [
+            "Create", "From", "Parse", "Open", "Build", "New", "Clone", "Copy",
+        ]
+        .iter()
+        .any(|prefix| call_name.starts_with(prefix));
+        let base = match member
+            .return_type
+            .as_deref()
+            .filter(|_| factory)
+            .and_then(|return_type_name| sig::type_refs(return_type_name).last().cloned())
+        {
+            Some((short, _)) if primitive_keyword(&format!("System.{short}")).is_none() => {
+                camel(&short)
+            }
+            _ => result_name(call_name),
+        };
+
+        if base.len() > 24 {
+            "result".to_string()
+        } else {
+            base
+        }
+    }
+
+    fn property_call(&self, site: &CallSite, builder: &mut Builder) -> Option<()> {
+        let member = site.member;
+        let call_name = &site.call_name;
+        let arguments = &site.arguments;
+
+        if member.signature.contains("this[") && arguments.is_empty() {
+            return None; // indexer whose parameters are missing from the source data
+        }
+
+        let receiver_name = self.receiver_name(site, builder);
+        let is_indexer =
+            member.signature.contains("this[") || (call_name == "Item" && !arguments.is_empty());
+        let access = if is_indexer {
+            format!("{receiver_name}[{}]", site.joined_arguments())
+        } else {
+            format!("{receiver_name}.{call_name}")
+        };
+        let has_get = member.signature.contains("get;");
+        let has_set = member.signature.contains("set;");
+
+        if has_get {
+            let variable = builder.unique(&if is_indexer {
+                "item".to_string()
+            } else {
+                result_name(call_name)
+            });
+            builder.lines.push(format!("var {variable} = {access};"));
+            self.show(builder, &variable, member.return_type.as_deref());
+        } else if has_set {
+            let csharp_type =
+                self.to_csharp_type(member.return_type.as_deref()?, &member.signature);
+            let argument = self.value(
+                &csharp_type,
+                member.return_type.as_deref(),
+                &member.name,
+                builder,
+            );
+            let name = builder.unique("newValue");
+            builder.declare(&csharp_type, &name, argument);
+            builder.lines.push(format!("{access} = {name};"));
+        } else {
+            return None;
+        }
+
+        Some(())
+    }
+
+    fn field_access(&self, site: &CallSite, builder: &mut Builder) {
+        let receiver_name = self.receiver_name(site, builder);
+        let call_name = &site.call_name;
+        let variable = builder.unique(&result_name(call_name));
+        builder
+            .lines
+            .push(format!("var {variable} = {receiver_name}.{call_name};"));
+        let field_type = if self.ecma_type.kind == TypeKind::Enum {
+            None
+        } else {
+            site.member.return_type.as_deref()
+        };
+        self.show(builder, &variable, field_type);
+    }
+
+    fn event_subscription(&self, site: &CallSite, builder: &mut Builder) -> Option<()> {
+        let receiver_name = self.receiver_name(site, builder);
+        let handler_type = site.member.return_type.as_deref().map_or_else(
+            || "EventHandler".into(),
+            |handler| self.to_csharp_type(handler, ""),
+        );
+        let base = generic_args(&handler_type).0;
+        let handler = if base.ends_with("EventHandler") {
+            "(sender, e) => { }".to_string()
+        } else {
+            self.value(&handler_type, None, "handler", builder)?
+        };
+        builder
+            .lines
+            .push(format!("{receiver_name}.{} += {handler};", site.call_name));
+
+        Some(())
+    }
+
+    fn operator_call(&self, site: &CallSite, builder: &mut Builder) -> Option<()> {
+        let member = site.member;
+        let arguments = &site.arguments;
+        let operator_name = member.name.trim_start_matches("op_");
+        let checked = operator_name.starts_with("Checked");
+        let operator_name = operator_name.trim_start_matches("Checked");
+        let binary_operator = binary_operator(operator_name);
+        let unary_operator = unary_operator(operator_name);
+        let wrap = |expression: String| {
+            if checked {
+                format!("checked({expression})")
+            } else {
+                expression
             }
         };
-        let plain_receiver = ext_receiver.is_none()
-            && generic_self.is_none()
-            && explicit.is_none()
-            && !is_static
-            && member.kind != MemberKind::Constructor;
-        // Declared before the call, so setup and call can be told apart (and, for an edge
-        // case, the receiver stays outside the `try` block).
-        if plain_receiver {
-            receiver(&mut builder);
-        }
+        let result_variable = builder.unique("result");
 
-        let call_start = builder.lines.len();
-        // Member name as written at the call site.
-        let mname: String = explicit
-            .as_ref()
-            .map_or_else(|| base_name(&member.name).to_string(), |(_, n)| n.clone());
-        let joined = args.join(", ");
-
-        match member.kind {
-            MemberKind::Constructor => {
-                let variable = builder.unique(&camel(&self.simple()));
-                builder.names.insert(variable.clone());
-                builder
-                    .lines
-                    .push(format!("var {variable} = new {type_name}({joined});"));
-                self.show_new(&mut builder, &variable);
-            }
-            MemberKind::Method => {
-                let receiver_name = receiver(&mut builder);
-                let call = format!(
-                    "{receiver_name}.{mname}{}({joined})",
-                    self.explicit_type_args(member)
-                );
-                let call = if member.signature.contains(" async ")
-                    || member
-                        .return_type
-                        .as_deref()
-                        .is_some_and(|return_type_name| {
-                            return_type_name.starts_with("System.Threading.Tasks.Task")
-                                || return_type_name.starts_with("System.Threading.Tasks.ValueTask")
-                        }) {
-                    format!("await {call}")
-                } else {
-                    call
-                };
-
-                if member.return_type.is_some()
-                    && !member
-                        .return_type
-                        .as_deref()
-                        .is_some_and(|return_type_name| {
-                            return_type_name == "System.Threading.Tasks.Task"
-                                || return_type_name == "System.Threading.Tasks.ValueTask"
-                        })
-                {
-                    // Factory-style methods are named after what they return: `var hashSet = ImmutableHashSet.Create(1);`
-                    let factory = [
-                        "Create", "From", "Parse", "Open", "Build", "New", "Clone", "Copy",
-                    ]
-                    .iter()
-                    .any(|prefix| mname.starts_with(prefix));
-                    let base = match member.return_type.as_deref().filter(|_| factory).and_then(
-                        |return_type_name| sig::type_refs(return_type_name).last().cloned(),
-                    ) {
-                        Some((short, _))
-                            if primitive_keyword(&format!("System.{short}")).is_none() =>
-                        {
-                            camel(&short)
-                        }
-                        _ => result_name(&mname),
-                    };
-                    let base = if base.len() > 24 {
-                        "result".to_string()
-                    } else {
-                        base
-                    };
-                    let result_variable = builder.unique(&base);
-                    builder
-                        .lines
-                        .push(format!("var {result_variable} = {call};"));
-                    self.show(
-                        &mut builder,
-                        &result_variable,
-                        member.return_type.as_deref(),
-                    );
-                } else {
-                    builder.lines.push(format!("{call};"));
-                }
-
-                // Show what the call changed: the receiver, or an array it filled.
-                if plain_receiver
-                    && (member.return_type.is_none() || is_mutator(&mname))
-                    && let Some(receiver_name) = recv_name.borrow().as_deref()
-                {
-                    Self::show_contents(&mut builder, receiver_name, &type_name);
-                }
-
-                if is_mutator(&mname) {
-                    for (name, csharp_type) in &locals {
-                        if csharp_type.ends_with("[]") {
-                            Self::show_contents(&mut builder, name, csharp_type);
-                        }
-                    }
-                }
-            }
-            MemberKind::Property => {
-                if member.signature.contains("this[") && args.is_empty() {
-                    return None; // indexer whose parameters are missing from the source data
-                }
-
-                let receiver_name = receiver(&mut builder);
-                let is_indexer =
-                    member.signature.contains("this[") || (mname == "Item" && !args.is_empty());
-                let access = if is_indexer {
-                    format!("{receiver_name}[{joined}]")
-                } else {
-                    format!("{receiver_name}.{mname}")
-                };
-                let has_get = member.signature.contains("get;");
-                let has_set = member.signature.contains("set;");
-
-                if has_get {
-                    let variable = builder.unique(&if is_indexer {
-                        "item".to_string()
-                    } else {
-                        result_name(&mname)
-                    });
-                    builder.lines.push(format!("var {variable} = {access};"));
-                    self.show(&mut builder, &variable, member.return_type.as_deref());
-                } else if has_set {
-                    let csharp_type =
-                        self.to_csharp_type(member.return_type.as_deref()?, &member.signature);
-                    let argument = self.value(
-                        &csharp_type,
-                        member.return_type.as_deref(),
-                        &member.name,
-                        &mut builder,
-                    );
-                    let name = builder.unique("newValue");
-                    builder.declare(&csharp_type, &name, argument);
-                    builder.lines.push(format!("{access} = {name};"));
-                } else {
-                    return None;
-                }
-            }
-            MemberKind::Field => {
-                let receiver_name = receiver(&mut builder);
-                let variable = builder.unique(&result_name(&mname));
-                builder
-                    .lines
-                    .push(format!("var {variable} = {receiver_name}.{mname};"));
-                let field_type = if self.ecma_type.kind == TypeKind::Enum {
-                    None
-                } else {
-                    member.return_type.as_deref()
-                };
-                self.show(&mut builder, &variable, field_type);
-            }
-            MemberKind::Event => {
-                let receiver_name = receiver(&mut builder);
-                let handler_type = member.return_type.as_deref().map_or_else(
-                    || "EventHandler".into(),
-                    |handler| self.to_csharp_type(handler, ""),
-                );
-                let base = generic_args(&handler_type).0;
-                let handler = if base.ends_with("EventHandler") {
-                    "(sender, e) => { }".to_string()
-                } else {
-                    self.value(&handler_type, None, "handler", &mut builder)?
-                };
-                builder
-                    .lines
-                    .push(format!("{receiver_name}.{mname} += {handler};"));
-            }
-            MemberKind::Operator => {
-                let operator_name = member.name.trim_start_matches("op_");
-                let checked = operator_name.starts_with("Checked");
-                let operator_name = operator_name.trim_start_matches("Checked");
-                let binary_operator = match operator_name {
-                    "Addition" => "+",
-                    "Subtraction" => "-",
-                    "Multiply" => "*",
-                    "Division" => "/",
-                    "Modulus" => "%",
-                    "Equality" => "==",
-                    "Inequality" => "!=",
-                    "LessThan" => "<",
-                    "GreaterThan" => ">",
-                    "LessThanOrEqual" => "<=",
-                    "GreaterThanOrEqual" => ">=",
-                    "BitwiseAnd" => "&",
-                    "BitwiseOr" => "|",
-                    "ExclusiveOr" => "^",
-                    "LeftShift" => "<<",
-                    "RightShift" => ">>",
-                    "UnsignedRightShift" => ">>>",
-                    _ => "",
-                };
-                let unary_operator = match operator_name {
-                    "UnaryNegation" => "-",
-                    "UnaryPlus" => "+",
-                    "LogicalNot" => "!",
-                    "OnesComplement" => "~",
-                    _ => "",
-                };
-                let wrap = |expression: String| {
-                    if checked {
-                        format!("checked({expression})")
-                    } else {
-                        expression
-                    }
-                };
-                let result_variable = builder.unique("result");
-
-                if !binary_operator.is_empty() && args.len() == 2 {
-                    builder.lines.push(format!(
-                        "var {result_variable} = {};",
-                        wrap(format!("{} {binary_operator} {}", args[0], args[1]))
-                    ));
-                } else if !unary_operator.is_empty() && args.len() == 1 {
-                    builder.lines.push(format!(
-                        "var {result_variable} = {};",
-                        wrap(format!("{unary_operator}{}", args[0]))
-                    ));
-                } else if (operator_name == "Implicit" || operator_name == "Explicit")
-                    && args.len() == 1
-                {
-                    let target =
-                        self.to_csharp_type(member.return_type.as_deref()?, &member.signature);
-
-                    if operator_name == "Implicit" {
-                        builder
-                            .lines
-                            .push(format!("{target} {result_variable} = {};", args[0]));
-                    } else {
-                        builder.lines.push(format!(
-                            "var {result_variable} = {};",
-                            wrap(format!("({target}){}", args[0]))
-                        ));
-                    }
-                } else {
-                    return None;
-                }
-            }
-        }
-
-        // Out variables are the other half of every `Try...` result.
-        for (name, full) in &outs {
-            self.show(&mut builder, name, Some(full));
-        }
-
-        if let Some(edge_case) = edge
-            && let Some(catch) = &edge_case.catch
-        {
-            let body = builder.lines.split_off(call_start);
-
-            if body.is_empty() {
-                return None;
-            }
-
-            let inner = body
-                .join("\n")
-                .lines()
-                .map(|line| format!("    {line}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let print = if edge_case.kind == EdgeKind::Null {
-                "ex.ParamName"
-            } else {
-                "ex.Message"
-            };
+        if !binary_operator.is_empty() && arguments.len() == 2 {
             builder.lines.push(format!(
-                "try\n{{\n{inner}\n}}\ncatch ({} ex)\n{{\n    Console.WriteLine({print});\n}}",
-                self.to_csharp_type(catch, "")
+                "var {result_variable} = {};",
+                wrap(format!(
+                    "{} {binary_operator} {}",
+                    arguments[0], arguments[1]
+                ))
             ));
+        } else if !unary_operator.is_empty() && arguments.len() == 1 {
+            builder.lines.push(format!(
+                "var {result_variable} = {};",
+                wrap(format!("{unary_operator}{}", arguments[0]))
+            ));
+        } else if (operator_name == "Implicit" || operator_name == "Explicit")
+            && arguments.len() == 1
+        {
+            let target = self.to_csharp_type(member.return_type.as_deref()?, &member.signature);
+
+            if operator_name == "Implicit" {
+                builder
+                    .lines
+                    .push(format!("{target} {result_variable} = {};", arguments[0]));
+            } else {
+                builder.lines.push(format!(
+                    "var {result_variable} = {};",
+                    wrap(format!("({target}){}", arguments[0]))
+                ));
+            }
+        } else {
+            return None;
         }
 
-        // Separate the setup from the call with a blank line.
-        if call_start > 0 && builder.lines.len() > call_start {
-            builder.lines.insert(call_start, String::new());
+        Some(())
+    }
+
+    /// Wrap the lines written since `call_start` in `try { ... } catch (Exception ex) { ... }`,
+    /// printing what the documented exception says.
+    fn wrap_in_try_catch(
+        &self,
+        builder: &mut Builder,
+        call_start: usize,
+        edge_case: &Edge,
+        catch: &str,
+    ) -> Option<()> {
+        let body = builder.lines.split_off(call_start);
+
+        if body.is_empty() {
+            return None;
         }
 
-        Some(builder)
+        let inner = body
+            .join("\n")
+            .lines()
+            .map(|line| format!("    {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let print = if edge_case.kind == EdgeKind::Null {
+            "ex.ParamName"
+        } else {
+            "ex.Message"
+        };
+        builder.lines.push(format!(
+            "try\n{{\n{inner}\n}}\ncatch ({} ex)\n{{\n    Console.WriteLine({print});\n}}",
+            self.to_csharp_type(catch, "")
+        ));
+
+        Some(())
     }
 
     /// Whether `Console.WriteLine` of a value of this type says something useful.
@@ -1602,7 +1939,7 @@ impl<'a> ExampleGenerator<'a> {
         ] {
             if let Some(inner) = type_name
                 .strip_prefix(prefix)
-                .and_then(|r| r.strip_suffix('>'))
+                .and_then(|rest| rest.strip_suffix('>'))
             {
                 type_name = inner;
             }
@@ -1626,22 +1963,24 @@ impl<'a> ExampleGenerator<'a> {
     }
 
     /// Print the items of a collection (or the text of a builder) after it changed.
-    fn show_contents(builder: &mut Builder, var: &str, csharp_type: &str) {
+    fn show_contents(builder: &mut Builder, variable: &str, csharp_type: &str) {
         if is_joinable_collection(csharp_type) {
+            builder.lines.push(format!(
+                "Console.WriteLine(string.Join(\", \", {variable}));"
+            ));
+        } else if csharp_type == "StringBuilder" {
             builder
                 .lines
-                .push(format!("Console.WriteLine(string.Join(\", \", {var}));"));
-        } else if csharp_type == "StringBuilder" {
-            builder.lines.push(format!("Console.WriteLine({var});"));
+                .push(format!("Console.WriteLine({variable});"));
         }
     }
 
     /// After a constructor: the new object's contents, or one telling property.
-    fn show_new(&self, builder: &mut Builder, var: &str) {
+    fn show_new(&self, builder: &mut Builder, variable: &str) {
         let csharp_type = self.own_csharp_type();
 
         if is_joinable_collection(&csharp_type) || csharp_type == "StringBuilder" {
-            return Self::show_contents(builder, var, &csharp_type);
+            return Self::show_contents(builder, variable, &csharp_type);
         }
 
         for name in [
@@ -1664,7 +2003,7 @@ impl<'a> ExampleGenerator<'a> {
                 if self.printable(&property_csharp_type, return_type_name) {
                     builder
                         .lines
-                        .push(format!("Console.WriteLine({var}.{name});"));
+                        .push(format!("Console.WriteLine({variable}.{name});"));
 
                     return;
                 }
@@ -1706,10 +2045,10 @@ impl<'a> ExampleGenerator<'a> {
                 "[]".into()
             }
             EdgeKind::NotFound => match generic_args(csharp_type) {
-                ("Predicate" | "Func", a)
-                    if a.len() == 1 || csharp_type.starts_with("Predicate") =>
+                ("Predicate" | "Func", type_arguments)
+                    if type_arguments.len() == 1 || csharp_type.starts_with("Predicate") =>
                 {
-                    Self::predicate(&a[0], true)
+                    Self::predicate(&type_arguments[0], true)
                 }
                 _ if csharp_type == "int" => "99".into(),
                 _ if csharp_type == "string" => r#""z""#.into(),
@@ -1754,27 +2093,37 @@ impl<'a> ExampleGenerator<'a> {
     /// Edge cases the documentation itself promises: each exception the member lists, plus the
     /// failing branch of `Try...` methods and the "nothing found" result of searches.
     fn edge_plans(&self, member: &EcmaMember) -> Vec<Edge> {
-        let cs_of = |name: &str| -> Option<(String, &String)> {
-            let parameter_index = member.param_names.iter().position(|n| n == name)?;
-            Some((
-                self.to_csharp_type(&member.param_types[parameter_index], &member.signature),
-                &member.param_types[parameter_index],
-            ))
-        };
+        let mut plan = EdgePlan::default();
+
+        self.add_documented_exception_edges(member, &mut plan);
+        Self::add_try_method_edge(member, &mut plan);
+        self.add_search_edge(member, &mut plan);
+
+        plan.edges.truncate(2);
+
+        plan.edges
+    }
+
+    /// The C# type of the parameter called `name`, with its full ECMA type name.
+    fn parameter_csharp_type<'m>(
+        &self,
+        member: &'m EcmaMember,
+        name: &str,
+    ) -> Option<(String, &'m String)> {
+        let parameter_index = member
+            .param_names
+            .iter()
+            .position(|parameter_name| parameter_name == name)?;
+
+        Some((
+            self.to_csharp_type(&member.param_types[parameter_index], &member.signature),
+            &member.param_types[parameter_index],
+        ))
+    }
+
+    /// One edge case per exception that the member's docs list and that we can trigger.
+    fn add_documented_exception_edges(&self, member: &EcmaMember, plan: &mut EdgePlan) {
         let mods = param_modifiers(&member.signature, member.param_types.len());
-        let mut output: Vec<Edge> = Vec::new();
-        let mut push = |kind, param: Option<&str>, catch: Option<&str>, caption: String| {
-            if !output.iter().any(|existing| {
-                existing.catch == catch.map(str::to_string) && existing.kind == kind
-            }) {
-                output.push(Edge {
-                    kind,
-                    param: param.map(str::to_string),
-                    catch: catch.map(str::to_string),
-                    caption,
-                });
-            }
-        };
 
         for (exception_type, refs, text) in doc_exceptions(&member.docs) {
             let short = exception_type
@@ -1794,80 +2143,91 @@ impl<'a> ExampleGenerator<'a> {
 
             match (exception_type.as_str(), param) {
                 ("System.ArgumentNullException", Some(parameter_name)) => {
-                    if let Some((csharp_type, full)) = cs_of(&parameter_name)
+                    if let Some((csharp_type, full)) =
+                        self.parameter_csharp_type(member, &parameter_name)
                         && self.ref_like(&csharp_type, full)
                     {
-                        let c = when("is <code>null</code>", &parameter_name);
-                        push(
+                        let caption = when("is <code>null</code>", &parameter_name);
+                        plan.add(
                             EdgeKind::Null,
                             Some(&parameter_name),
                             Some(&exception_type),
-                            c,
+                            caption,
                         );
                     }
                 }
                 ("System.ArgumentOutOfRangeException", Some(parameter_name)) => {
-                    if let Some((csharp_type, _)) = cs_of(&parameter_name)
+                    if let Some((csharp_type, _)) =
+                        self.parameter_csharp_type(member, &parameter_name)
                         && matches!(csharp_type.as_str(), "int" | "long" | "short")
                     {
-                        let c = when("is negative", &parameter_name);
-                        push(
+                        let caption = when("is negative", &parameter_name);
+                        plan.add(
                             EdgeKind::Negative,
                             Some(&parameter_name),
                             Some(&exception_type),
-                            c,
+                            caption,
                         );
                     }
                 }
                 ("System.Collections.Generic.KeyNotFoundException", Some(parameter_name)) => {
-                    let c = when("is not in the collection", &parameter_name);
-                    push(
+                    let caption = when("is not in the collection", &parameter_name);
+                    plan.add(
                         EdgeKind::Missing,
                         Some(&parameter_name),
                         Some(&exception_type),
-                        c,
+                        caption,
                     );
                 }
                 ("System.FormatException", Some(parameter_name))
                     if member.name.starts_with("Parse") =>
                 {
-                    let c = when("is not valid text", &parameter_name);
-                    push(
+                    let caption = when("is not valid text", &parameter_name);
+                    plan.add(
                         EdgeKind::BadFormat,
                         Some(&parameter_name),
                         Some(&exception_type),
-                        c,
+                        caption,
                     );
                 }
                 (
                     "System.IO.FileNotFoundException" | "System.IO.DirectoryNotFoundException",
                     Some(parameter_name),
                 ) if exception_type.ends_with("FileNotFoundException") => {
-                    let c = when("names a file that does not exist", &parameter_name);
-                    push(
+                    let caption = when("names a file that does not exist", &parameter_name);
+                    plan.add(
                         EdgeKind::MissingFile,
                         Some(&parameter_name),
                         Some(&exception_type),
-                        c,
+                        caption,
                     );
                 }
                 ("System.InvalidOperationException", _) if text.contains("empty") => {
                     let recv = self.own_csharp_type();
-                    let c = "On an empty collection, <code>System.InvalidOperationException</code> is thrown:"
+                    let caption = "On an empty collection, <code>System.InvalidOperationException</code> is thrown:"
                         .to_string();
 
                     if mods.first() == Some(&"this") {
                         let first = member.param_names[0].clone();
-                        push(EdgeKind::Empty, Some(&first), Some(&exception_type), c);
+                        plan.add(
+                            EdgeKind::Empty,
+                            Some(&first),
+                            Some(&exception_type),
+                            caption,
+                        );
                     } else if is_joinable_collection(&recv) && !member.signature.contains("static ")
                     {
-                        push(EdgeKind::Empty, None, Some(&exception_type), c);
+                        plan.add(EdgeKind::Empty, None, Some(&exception_type), caption);
                     }
                 }
                 _ => {}
             }
         }
+    }
 
+    /// `Try...` methods fail by returning `false`: show that with a bad key or text.
+    fn add_try_method_edge(member: &EcmaMember, plan: &mut EdgePlan) {
+        let mods = param_modifiers(&member.signature, member.param_types.len());
         let base = base_name(&member.name);
 
         if base.starts_with("Try") && mods.contains(&"out") {
@@ -1887,7 +2247,7 @@ impl<'a> ExampleGenerator<'a> {
                 } else {
                     EdgeKind::Missing
                 };
-                push(
+                plan.add(
                     kind,
                     Some(parameter_name),
                     None,
@@ -1896,43 +2256,35 @@ impl<'a> ExampleGenerator<'a> {
                 );
             }
         }
-        const SEARCH: [&str; 8] = [
-            "IndexOf",
-            "LastIndexOf",
-            "Contains",
-            "ContainsKey",
-            "Remove",
-            "Find",
-            "FindIndex",
-            "Exists",
-        ];
+    }
 
-        if SEARCH.contains(&base)
+    /// Search methods (`IndexOf`, `Contains`, ...) answer "not found" for a missing item.
+    fn add_search_edge(&self, member: &EcmaMember, plan: &mut EdgePlan) {
+        let base = base_name(&member.name);
+
+        if SEARCH_METHODS.contains(&base)
             && !member.signature.contains("static ")
             && is_joinable_collection(&self.own_csharp_type())
         {
-            let target = member
-                .param_names
-                .iter()
-                .zip(&member.param_types)
-                .find(|(_, t)| {
-                    let csharp_type = self.to_csharp_type(t, &member.signature);
-                    Self::edge_value(EdgeKind::NotFound, &csharp_type).is_some()
-                });
+            let target =
+                member
+                    .param_names
+                    .iter()
+                    .zip(&member.param_types)
+                    .find(|(_, parameter_type)| {
+                        let csharp_type = self.to_csharp_type(parameter_type, &member.signature);
+                        Self::edge_value(EdgeKind::NotFound, &csharp_type).is_some()
+                    });
 
-            if let Some((n, _)) = target {
-                push(
+            if let Some((parameter_name, _)) = target {
+                plan.add(
                     EdgeKind::NotFound,
-                    Some(n),
+                    Some(parameter_name),
                     None,
                     "When nothing matches, the not-found result comes back:".into(),
                 );
             }
         }
-
-        output.truncate(2);
-
-        output
     }
 
     /// Edge-case examples for a member: (caption, code).
@@ -1997,16 +2349,18 @@ impl<'a> ExampleGenerator<'a> {
     /// The attribute name without its suffix (`GeneratedRegex`), or `None` if this type is not a usable attribute class.
     fn attribute_short_name(&self) -> Option<String> {
         let name = self.own_csharp_type();
-        let short = name.strip_suffix("Attribute").filter(|s| !s.is_empty())?;
+        let short = name
+            .strip_suffix("Attribute")
+            .filter(|stem| !stem.is_empty())?;
         // `XAttribute` is an XML node, not an attribute, so follow the base types up to
         // `System.Attribute`. A base type outside the model is judged by its name.
         let mut base = self.ecma_type.base.clone();
         let derives = loop {
             match base.as_deref() {
                 Some("System.Attribute") => break true,
-                Some(builder) => match self.model.by_docid.get(builder) {
-                    Some(&type_index) => base = self.model.types[type_index].base.clone(),
-                    None => break builder.ends_with("Attribute"),
+                Some(ancestor) => match self.model.by_docid.get(ancestor) {
+                    Some(&type_index) => base.clone_from(&self.model.types[type_index].base),
+                    None => break ancestor.ends_with("Attribute"),
                 },
                 None => break false,
             }
@@ -2026,8 +2380,30 @@ impl<'a> ExampleGenerator<'a> {
     /// get that; the rest go on the first target their `[AttributeUsage]` allows.
     fn attribute_example(&self, ctor: Option<&EcmaMember>) -> Option<String> {
         let short = self.attribute_short_name()?;
-        let short = short.as_str();
         let mut builder = Builder::default();
+        let args = self.attribute_arguments(&short, ctor, &mut builder)?;
+        let attr = if args.is_empty() {
+            format!("[{short}]")
+        } else {
+            format!("[{short}({})]", args.join(", "))
+        };
+        let code = match attribute_template(&short, &attr, &mut builder) {
+            Some(code) => code,
+            None => self.attribute_on_target(&attr)?,
+        };
+        builder.lines.push(code);
+
+        Some(self.done(builder))
+    }
+
+    /// The arguments of the attribute's constructor: those of `ctor`, or else of the public
+    /// constructor that reads best.
+    fn attribute_arguments(
+        &self,
+        short: &str,
+        ctor: Option<&EcmaMember>,
+        builder: &mut Builder,
+    ) -> Option<Vec<String>> {
         // Only public constructors can be applied. Protected ones are for derived attributes.
         let ctors: Vec<&EcmaMember> = match ctor {
             Some(member) => vec![member],
@@ -2039,7 +2415,7 @@ impl<'a> ExampleGenerator<'a> {
         })
         .collect();
         // Attribute arguments must be constants: literals, enum members or `typeof(...)`.
-        let args = ctors
+        ctors
             .into_iter()
             .filter_map(|member| {
                 member
@@ -2048,156 +2424,25 @@ impl<'a> ExampleGenerator<'a> {
                     .zip(&member.param_names)
                     .map(|(full, pname)| {
                         let csharp_type = self.to_csharp_type(full, &member.signature);
-                        let known: String = match (short, pname.as_str()) {
-                            (s, "message") if s.starts_with("Obsolete") => {
-                                "\"Use the new API instead.\"".into()
-                            }
-                            ("RequiresUnreferencedCode" | "RequiresDynamicCode", "message") => {
-                                "\"Uses reflection to read properties.\"".into()
-                            }
-                            ("RequiresAssemblyFiles", "message") => {
-                                "\"Reads Assembly.Location.\"".into()
-                            }
-                            ("RequiresPreviewFeatures", "message") => {
-                                "\"This API is in preview.\"".into()
-                            }
-                            ("UnsupportedOSPlatform", "message") => {
-                                "\"Not available on this platform.\"".into()
-                            }
-                            ("LibraryImport", "libraryName") | ("DllImport", "dllName") => {
-                                "\"libc\"".into()
-                            }
-                            ("JsonSerializable", "type") => "typeof(Person)".into(),
-                            ("JsonConverter", "converterType") => {
-                                "typeof(JsonStringEnumConverter)".into()
-                            }
-                            ("GeneratedRegex", "matchTimeoutMilliseconds") => "1000".into(),
-                            ("Conditional", "conditionString") => "\"DEBUG\"".into(),
-                            ("DebuggerDisplay", "value") => "\"{Name}\"".into(),
-                            ("InternalsVisibleTo", "assemblyName") => "\"MyApp.Tests\"".into(),
-                            ("AttributeUsage", "validOn") => "AttributeTargets.Class".into(),
-                            ("CallerArgumentExpression", "parameterName") => "\"condition\"".into(),
-                            ("MethodImpl", "methodImplOptions") => {
-                                "MethodImplOptions.AggressiveInlining".into()
-                            }
-                            ("JsonDerivedType", "derivedType") => "typeof(Dog)".into(),
-                            ("JsonDerivedType", "typeDiscriminator") => "\"dog\"".into(),
-                            ("MemberNotNull", "member") => "nameof(Name)".into(),
-                            ("StringSyntax", "syntax") => "StringSyntaxAttribute.Regex".into(),
-                            ("JSImport", "functionName") => "\"globalThis.console.log\"".into(),
-                            ("Experimental", "diagnosticId") => "\"MYLIB001\"".into(),
-                            (_, "category") if short.contains("SuppressMessage") => {
-                                "\"Trimming\"".into()
-                            }
-                            (_, "checkId") if short.contains("SuppressMessage") => {
-                                "\"IL2026:RequiresUnreferencedCode\"".into()
-                            }
-                            _ => String::new(),
-                        };
-
-                        if !known.is_empty() {
+                        if let Some(known) = known_attribute_argument(short, pname) {
                             // Picked by hand, so it is already a valid attribute argument.
                             return Some(known);
                         }
 
-                        let v = self.value(&csharp_type, Some(full), pname, &mut builder)?;
-                        let constant = v.starts_with(['"', '\'', '-', '@'])
-                            || v.starts_with(|c: char| c.is_ascii_digit())
-                            || v == "true"
-                            || v == "false"
-                            || v.starts_with("typeof(")
+                        let argument = self.value(&csharp_type, Some(full), pname, builder)?;
+                        let constant = argument.starts_with(['"', '\'', '-', '@'])
+                            || argument.starts_with(|ch: char| ch.is_ascii_digit())
+                            || argument == "true"
+                            || argument == "false"
+                            || argument.starts_with("typeof(")
                             || self.kind_of(full) == Some(TypeKind::Enum);
 
-                        constant.then_some(v)
+                        constant.then_some(argument)
                     })
                     .collect::<Option<Vec<_>>>()
             })
             // Prefer one argument (`[Obsolete("...")]`), then none (`[Required]`), then more.
-            .min_by_key(|a| (a.len() != 1, a.len()))?;
-        let attr = if args.is_empty() {
-            format!("[{short}]")
-        } else {
-            format!("[{short}({})]", args.join(", "))
-        };
-        let code = match short {
-            "GeneratedRegex" => format!(
-                "Console.WriteLine(Patterns.Digits.IsMatch(\"Order 42\"));\n\npartial class Patterns\n{{\n    {attr}\n    internal static partial Regex Digits {{ get; }}\n}}"
-            ),
-            "LibraryImport" => format!(
-                "Console.WriteLine(Native.getpid());\n\npartial class Native\n{{\n    {attr}\n    internal static partial int getpid();\n}}"
-            ),
-            "DllImport" => format!(
-                "Console.WriteLine(Native.getpid());\n\nstatic class Native\n{{\n    {attr}\n    internal static extern int getpid();\n}}"
-            ),
-            "JsonSerializable" => {
-                builder.usings.insert("System.Text.Json");
-                format!(
-                    "var json = JsonSerializer.Serialize(new Person(\"Alice\"), AppJsonContext.Default.Person);\nConsole.WriteLine(json);\n\nrecord Person(string Name);\n\n{attr}\npartial class AppJsonContext : JsonSerializerContext\n{{\n}}"
-                )
-            }
-            "JsonConverter" => {
-                format!("class Order\n{{\n    {attr}\n    public DayOfWeek Day {{ get; set; }}\n}}")
-            }
-            "Conditional" => format!(
-                "Log(\"Starting\");\n\n{attr}\nstatic void Log(string message) => Console.WriteLine(message);"
-            ),
-            "CallerMemberName" | "CallerFilePath" => format!(
-                "Log(\"Saved\");\n\nstatic void Log(string message, {attr} string source = \"\")\n    => Console.WriteLine($\"{{source}}: {{message}}\");"
-            ),
-            "CallerLineNumber" => format!(
-                "Log(\"Saved\");\n\nstatic void Log(string message, {attr} int line = 0)\n    => Console.WriteLine($\"line {{line}}: {{message}}\");"
-            ),
-            "CallerArgumentExpression" => format!(
-                "Check(1 + 1 == 3);\n\nstatic void Check(bool condition, {attr} string expression = \"\")\n{{\n    if (!condition)\n    {{\n        Console.WriteLine($\"Failed: {{expression}}\");\n    }}\n}}"
-            ),
-            "Flags" => format!(
-                "var access = Permissions.Read | Permissions.Write;\nConsole.WriteLine(access);\n\n{attr}\nenum Permissions\n{{\n    None = 0,\n    Read = 1,\n    Write = 2,\n    Execute = 4,\n}}"
-            ),
-            "NotNullWhen" | "MaybeNullWhen" => {
-                let ty = if short == "NotNullWhen" {
-                    "string?"
-                } else {
-                    "string"
-                };
-                format!(
-                    "if (TryFind(\"Alice\", out var name))\n{{\n    Console.WriteLine(name.Length);\n}}\n\nstatic bool TryFind(string key, {attr} out {ty} value)\n{{\n    value = key == \"Alice\" ? \"Alice Smith\" : null;\n    return value != null;\n}}"
-                )
-            }
-            "MemberNotNull" => format!(
-                "class Person\n{{\n    public string? Name {{ get; private set; }}\n\n    {attr}\n    public void Load() => Name = \"Alice\";\n}}"
-            ),
-            "JsonDerivedType" => format!(
-                "{attr}\nclass Animal\n{{\n    public string Name {{ get; set; }}\n}}\n\nclass Dog : Animal\n{{\n}}"
-            ),
-            "StringSyntax" => {
-                builder.usings.insert("System.Text.RegularExpressions");
-                format!(
-                    "Console.WriteLine(IsMatch(\"Order 42\", @\"\\d+\"));\n\nstatic bool IsMatch(string input, {attr} string pattern)\n    => Regex.IsMatch(input, pattern);"
-                )
-            }
-            "JSImport" => format!(
-                "partial class Interop\n{{\n    {attr}\n    internal static partial void Log(string message);\n}}"
-            ),
-            "JSExport" => format!(
-                "partial class Interop\n{{\n    {attr}\n    internal static string Greet(string name) => $\"Hello, {{name}}!\";\n}}"
-            ),
-            "ThreadStatic" => format!(
-                "class RequestContext\n{{\n    {attr}\n    private static int requestCount;\n}}"
-            ),
-            "AttributeUsage" => {
-                format!("{attr}\nclass AuditAttribute : Attribute\n{{\n}}")
-            }
-            "DebuggerDisplay" => {
-                format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
-            }
-            "ModuleInitializer" => format!(
-                "static class Startup\n{{\n    {attr}\n    internal static void Init() => Console.WriteLine(\"Loaded\");\n}}"
-            ),
-            _ => self.attribute_on_target(&attr)?,
-        };
-        builder.lines.push(code);
-
-        Some(self.done(builder))
+            .min_by_key(|candidate| (candidate.len() != 1, candidate.len()))
     }
 
     /// `attr` on the first target its `[AttributeUsage]` allows (none declared means all).
@@ -2207,9 +2452,9 @@ impl<'a> ExampleGenerator<'a> {
             .attribute_usage
             .as_deref()
             .unwrap_or("AttributeTargets.All");
-        let allows = |t: &str| {
+        let allows = |target: &str| {
             usage.contains("AttributeTargets.All")
-                || usage.contains(&format!("AttributeTargets.{t}"))
+                || usage.contains(&format!("AttributeTargets.{target}"))
         };
         Some(if allows("Property") {
             format!("class Person\n{{\n    {attr}\n    public string Name {{ get; set; }}\n}}")
@@ -2261,156 +2506,163 @@ impl<'a> ExampleGenerator<'a> {
         }
 
         let type_name = self.own_csharp_type();
-        let simple = self.simple();
 
         match self.ecma_type.kind {
-            TypeKind::Enum => {
-                let first =
-                    self.ecma_type.members.iter().find(|member| {
-                        member.kind == MemberKind::Field && member.name != "value__"
-                    })?;
+            TypeKind::Enum => self.enum_example(&type_name),
+            TypeKind::Delegate => self.delegate_example(&type_name),
+            _ => self.other_type_example(&type_name, &self.simple()),
+        }
+    }
+
+    /// `var color = Color.Red;` and a line that prints it.
+    fn enum_example(&self, type_name: &str) -> Option<String> {
+        let first = self
+            .ecma_type
+            .members
+            .iter()
+            .find(|member| member.kind == MemberKind::Field && member.name != "value__")?;
+        let mut builder = Builder::default();
+        let variable = camel(&self.simple());
+        builder
+            .lines
+            .push(format!("var {variable} = {type_name}.{};", first.name));
+        builder
+            .lines
+            .push(format!("Console.WriteLine({variable});"));
+
+        Some(self.done(builder))
+    }
+
+    /// A lambda assigned to the delegate type, then called with sample arguments.
+    fn delegate_example(&self, type_name: &str) -> Option<String> {
+        let sig_text = &self.ecma_type.signature;
+        let list = param_list(sig_text)?;
+        let pieces = split_top(list);
+        let mut before = sig_text[..sig_text.find('(')?].trim_end();
+
+        if before.ends_with('>') {
+            // Drop the delegate's own generic parameter list: `Action<in T>`.
+            before = &before[..before.rfind('<')?];
+        }
+
+        let words: Vec<&str> = before.split_whitespace().collect();
+        let return_type = words.get(words.len().checked_sub(2)?)?;
+        let ret_cs = self.to_csharp_type(return_type, sig_text);
+        let mut builder = Builder::default();
+        let body = if ret_cs == "void" {
+            "{ }".to_string()
+        } else {
+            self.value(&ret_cs, None, "result", &mut builder)?
+        };
+        let lambda = format!("{} => {body}", lambda_params(pieces.len()));
+        builder
+            .lines
+            .push(format!("{type_name} handler = {lambda};"));
+        let mut args = Vec::new();
+
+        for parameter in &pieces {
+            let words: Vec<&str> = parameter
+                .split_whitespace()
+                .filter(|word| {
+                    !matches!(*word, "in" | "ref" | "out" | "params" | "scoped" | "this")
+                })
+                .collect();
+            let (pname, parameter_type_name) = (words.last()?, words[..words.len() - 1].join(" "));
+            let csharp_type = self.to_csharp_type(&parameter_type_name, sig_text);
+            let name = builder.unique(&safe_name(pname));
+            let argument_value = self.value(&csharp_type, None, pname, &mut builder);
+            builder.declare(&csharp_type, &name, argument_value);
+            args.push(name);
+        }
+
+        if has_by_reference_parameter(&pieces) {
+            return Some(self.done(builder));
+        }
+
+        let call = format!("handler({})", args.join(", "));
+
+        if ret_cs == "void" {
+            builder.lines.push(format!("{call};"));
+        } else {
+            builder.lines.push(format!("var result = {call};"));
+        }
+
+        Some(self.done(builder))
+    }
+
+    /// Classes, structs, interfaces and attributes: how the type is created or applied.
+    fn other_type_example(&self, type_name: &str, simple: &str) -> Option<String> {
+        if self.attribute_short_name().is_some() {
+            return self.attribute_example(None);
+        }
+
+        let is_static_class = self.ecma_type.signature.contains("static class");
+        let is_exception = simple.ends_with("Exception")
+            && self.ecma_type.kind == TypeKind::Class
+            && !self.ecma_type.signature.contains("abstract ");
+
+        if is_exception {
+            let msg_ctor = self.ecma_type.members.iter().any(|member| {
+                member.kind == MemberKind::Constructor
+                    && member.signature.starts_with("public")
+                    && member.param_types == ["System.String"]
+            });
+            let argument = if msg_ctor {
+                "\"Something went wrong.\""
+            } else {
+                ""
+            };
+
+            if msg_ctor || self.has_default_ctor() {
                 let mut builder = Builder::default();
-                let variable = camel(&self.simple());
-                builder
-                    .lines
-                    .push(format!("var {variable} = {type_name}.{};", first.name));
-                builder
-                    .lines
-                    .push(format!("Console.WriteLine({variable});"));
+                builder.lines.push(format!(
+                    "try\n{{\n    throw new {type_name}({argument});\n}}\ncatch ({type_name} e)\n{{\n    Console.WriteLine(e.Message);\n}}"
+                ));
 
-                Some(self.done(builder))
+                return Some(self.done(builder));
             }
-            TypeKind::Delegate => {
-                let sig_text = &self.ecma_type.signature;
-                let list = param_list(sig_text)?;
-                let pieces = split_top(list);
-                let mut before = sig_text[..sig_text.find('(')?].trim_end();
+        }
 
-                if before.ends_with('>') {
-                    // Drop the delegate's own generic parameter list: `Action<in T>`.
-                    before = &before[..before.rfind('<')?];
-                }
+        if !is_static_class
+            && !self.ecma_type.signature.contains("abstract ")
+            && self.ecma_type.kind != TypeKind::Interface
+            && let Some(ctor) = self.simplest(MemberKind::Constructor, None)
+            && let Some(mut builder) = self.member_builder(ctor, None)
+        {
+            let variable = camel(simple);
 
-                let words: Vec<&str> = before.split_whitespace().collect();
-                let return_type = words.get(words.len().checked_sub(2)?)?;
-                let ret_cs = self.to_csharp_type(return_type, sig_text);
-                let mut builder = Builder::default();
-                let body = if ret_cs == "void" {
-                    "{ }".to_string()
-                } else {
-                    self.value(&ret_cs, None, "result", &mut builder)?
-                };
-                let lambda = format!("{} => {body}", lambda_params(pieces.len()));
+            if let Some(property) =
+                self.simplest(MemberKind::Property, Some(true))
+                    .filter(|property| {
+                        !property.signature.contains("this[") && property.signature.contains("get;")
+                    })
+                && builder.names.contains(&variable)
+                && builder.params.is_empty()
+            {
                 builder
                     .lines
-                    .push(format!("{type_name} handler = {lambda};"));
-                let mut args = Vec::new();
-
-                for parameter in &pieces {
-                    let words: Vec<&str> = parameter
-                        .split_whitespace()
-                        .filter(|word| {
-                            !matches!(*word, "in" | "ref" | "out" | "params" | "scoped" | "this")
-                        })
-                        .collect();
-                    let (pname, parameter_type_name) =
-                        (words.last()?, words[..words.len() - 1].join(" "));
-                    let csharp_type = self.to_csharp_type(&parameter_type_name, sig_text);
-                    let name = builder.unique(&safe_name(pname));
-                    let argument_value = self.value(&csharp_type, None, pname, &mut builder);
-                    builder.declare(&csharp_type, &name, argument_value);
-                    args.push(name);
-                }
-
-                if has_by_reference_parameter(&pieces) {
-                    return Some(self.done(builder));
-                }
-
-                let call = format!("handler({})", args.join(", "));
-
-                if ret_cs == "void" {
-                    builder.lines.push(format!("{call};"));
-                } else {
-                    builder.lines.push(format!("var result = {call};"));
-                }
-
-                Some(self.done(builder))
+                    .push(format!("Console.WriteLine({variable}.{});", property.name));
             }
-            _ => {
-                if self.attribute_short_name().is_some() {
-                    return self.attribute_example(None);
-                }
 
-                let is_static_class = self.ecma_type.signature.contains("static class");
-                let is_exception = simple.ends_with("Exception")
-                    && self.ecma_type.kind == TypeKind::Class
-                    && !self.ecma_type.signature.contains("abstract ");
+            return Some(self.done(builder));
+        }
 
-                if is_exception {
-                    let msg_ctor = self.ecma_type.members.iter().any(|member| {
-                        member.kind == MemberKind::Constructor
-                            && member.signature.starts_with("public")
-                            && member.param_types == ["System.String"]
-                    });
-                    let argument = if msg_ctor {
-                        "\"Something went wrong.\""
-                    } else {
-                        ""
-                    };
-
-                    if msg_ctor || self.has_default_ctor() {
-                        let mut builder = Builder::default();
-                        builder.lines.push(format!(
-                            "try\n{{\n    throw new {type_name}({argument});\n}}\ncatch ({type_name} e)\n{{\n    Console.WriteLine(e.Message);\n}}"
-                        ));
-
-                        return Some(self.done(builder));
-                    }
-                }
-
-                if !is_static_class
-                    && !self.ecma_type.signature.contains("abstract ")
-                    && self.ecma_type.kind != TypeKind::Interface
-                    && let Some(ctor) = self.simplest(MemberKind::Constructor, None)
-                    && let Some(mut builder) = self.member_builder(ctor, None)
-                {
-                    let variable = camel(&simple);
-
-                    if let Some(property) =
-                        self.simplest(MemberKind::Property, Some(true))
-                            .filter(|property| {
-                                !property.signature.contains("this[")
-                                    && property.signature.contains("get;")
-                            })
-                        && builder.names.contains(&variable)
-                        && builder.params.is_empty()
-                    {
-                        builder
-                            .lines
-                            .push(format!("Console.WriteLine({variable}.{});", property.name));
-                    }
-
-                    return Some(self.done(builder));
-                }
-
-                // Static classes, interfaces and abstract types: show the simplest method, or else a property.
-                let member = self
-                    .simplest(MemberKind::Method, None)
+        // Static classes, interfaces and abstract types: show the simplest method, or else a property.
+        let member = self
+            .simplest(MemberKind::Method, None)
+            .and_then(|member| {
+                self.member_builder(member, None)
+                    .map(|builder| (member, builder))
+            })
+            .or_else(|| {
+                self.simplest(MemberKind::Property, None)
                     .and_then(|member| {
                         self.member_builder(member, None)
                             .map(|builder| (member, builder))
                     })
-                    .or_else(|| {
-                        self.simplest(MemberKind::Property, None)
-                            .and_then(|member| {
-                                self.member_builder(member, None)
-                                    .map(|builder| (member, builder))
-                            })
-                    });
+            });
 
-                member.map(|(_, builder)| self.done(builder))
-            }
-        }
+        member.map(|(_, builder)| self.done(builder))
     }
 }
 
@@ -2463,10 +2715,10 @@ fn inlinable(literal: &str) -> bool {
 fn is_numeric_literal(digits: &str) -> bool {
     let digits = digits
         .trim_start_matches(['(', '-'])
-        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+        .trim_start_matches(|ch: char| ch.is_ascii_alphabetic())
         .trim_start_matches(')');
 
-    digits.chars().next().is_some_and(|c| c.is_ascii_digit())
+    digits.chars().next().is_some_and(|ch| ch.is_ascii_digit())
 }
 
 /// Integer literals typed so overload resolution picks the documented overload
@@ -2488,12 +2740,12 @@ fn typed_literal(csharp_type: &str, digits: &str) -> String {
 }
 
 /// Name a result after the member: `GetProperties` -> `properties`, `IsFixedSize` -> `isFixedSize`.
-fn result_name(member: &str) -> String {
-    if member == "ToString" {
+fn result_name(member_name: &str) -> String {
+    if member_name == "ToString" {
         return "text".into();
     }
 
-    let mut remaining = member;
+    let mut remaining = member_name;
 
     for prefix in ["Get", "To"] {
         if let Some(rest) = remaining.strip_prefix(prefix)
@@ -2540,9 +2792,11 @@ fn base_name(name: &str) -> &str {
 }
 
 fn has_by_reference_parameter(pieces: &[String]) -> bool {
-    pieces
-        .iter()
-        .any(|p| p.split_whitespace().any(|w| w == "out" || w == "ref"))
+    pieces.iter().any(|parameter| {
+        parameter
+            .split_whitespace()
+            .any(|word| word == "out" || word == "ref")
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2554,6 +2808,34 @@ enum EdgeKind {
     MissingFile,
     Empty,
     NotFound,
+}
+
+/// The edge cases found for one member. An edge case with the same exception and kind as an
+/// earlier one is not added again.
+#[derive(Default)]
+struct EdgePlan {
+    edges: Vec<Edge>,
+}
+
+impl EdgePlan {
+    fn add(&mut self, kind: EdgeKind, param: Option<&str>, catch: Option<&str>, caption: String) {
+        let catch = catch.map(str::to_string);
+
+        if self
+            .edges
+            .iter()
+            .any(|existing| existing.catch == catch && existing.kind == kind)
+        {
+            return;
+        }
+
+        self.edges.push(Edge {
+            kind,
+            param: param.map(str::to_string),
+            catch,
+            caption,
+        });
+    }
 }
 
 /// One edge case of a member: which parameter gets the unusual value and what is caught.
@@ -2846,8 +3128,8 @@ mod tests {
         .into();
         let ecma_type = crate::ecma::parse_type(xml, "net-10.0", ns, &members).unwrap();
         let model = test_model(&[ns]);
-        let g = ExampleGenerator::new(&model, &ecma_type);
-        let code = g.type_example().unwrap();
+        let generator = ExampleGenerator::new(&model, &ecma_type);
+        let code = generator.type_example().unwrap();
         assert!(
             code.contains(
                 "[GeneratedRegex(@\"\\d+\")]\n    internal static partial Regex Digits { get; }"
@@ -2855,7 +3137,13 @@ mod tests {
             "{code}"
         );
         // The constructor is shown applied, never with `new`.
-        assert_eq!(g.member_example(&ecma_type.members[0]).unwrap(), code);
-        assert!(g.member_edge_examples(&ecma_type.members[0]).is_empty());
+        assert_eq!(
+            generator.member_example(&ecma_type.members[0]).unwrap(),
+            code
+        );
+        assert_eq!(
+            generator.member_edge_examples(&ecma_type.members[0]),
+            Vec::new()
+        );
     }
 }

@@ -25,7 +25,10 @@ const ALIASES: [(&str, &str); 17] = [
 
 /// The full type name behind a C# keyword alias, e.g. `int` -> `System.Int32`.
 pub fn docid(alias: &str) -> Option<&'static str> {
-    ALIASES.iter().find(|(a, _)| *a == alias).map(|(_, d)| *d)
+    ALIASES
+        .iter()
+        .find(|(keyword, _)| *keyword == alias)
+        .map(|(_, docid)| *docid)
 }
 
 /// Every alias with its full type name.

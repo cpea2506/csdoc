@@ -3,9 +3,8 @@
 //! again for its full docs, so this model stays small.
 
 use crate::ecma::{self, EcmaMember, EcmaType};
-use crate::frameworks::{self, Framework};
+use crate::frameworks::{self, Framework, FrameworkType};
 use crate::kind::{MemberKind, TypeKind};
-use anyhow::Result;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -82,7 +81,7 @@ pub fn namespace_dir(ns: &str) -> String {
 pub fn type_url(ns: &str, docid: &str, kind: TypeKind) -> String {
     let rel = docid
         .strip_prefix(ns)
-        .and_then(|s| s.strip_prefix('.'))
+        .and_then(|rest| rest.strip_prefix('.'))
         .unwrap_or(docid);
     format!(
         "{}/{}.{}.html",
@@ -94,9 +93,9 @@ pub fn type_url(ns: &str, docid: &str, kind: TypeKind) -> String {
 
 fn sanitize_anchor(name: &str) -> String {
     name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
-                c
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
+                ch
             } else {
                 '_'
             }
@@ -137,11 +136,11 @@ pub fn simple_name(name: &str) -> &str {
         let mut depth = 0;
         let mut start = 0;
 
-        for (i, ch) in name.char_indices() {
+        for (offset, ch) in name.char_indices() {
             match ch {
                 '<' => depth += 1,
                 '>' => depth -= 1,
-                '.' if depth == 0 => start = i + 1,
+                '.' if depth == 0 => start = offset + 1,
                 _ => {}
             }
         }
@@ -155,9 +154,9 @@ pub fn simple_name(name: &str) -> &str {
 
 /// Key that groups overloads: the `DocId` without its prefix, parameter list and `~ReturnType`.
 pub fn group_key(docid: &str) -> &str {
-    let s = strip_docid_prefix(docid);
-    let s = s.split('(').next().unwrap_or(s);
-    s.split('~').next().unwrap_or(s)
+    let key = strip_docid_prefix(docid);
+    let key = key.split('(').next().unwrap_or(key);
+    key.split('~').next().unwrap_or(key)
 }
 
 pub fn strip_docid_prefix(text: &str) -> &str {
@@ -183,143 +182,158 @@ fn member_class(kind: MemberKind) -> &'static str {
     }
 }
 
-impl Model {
-    pub fn build(xml_root: &Path, framework: &Framework, ns_filter: Option<&str>) -> Result<Model> {
-        let jobs: Vec<(&String, &frameworks::FrameworkType)> = framework
-            .namespaces
-            .iter()
-            .filter(|(namespace_name, _)| {
-                ns_filter.is_none_or(|filter_pattern| glob_match(filter_pattern, namespace_name))
-            })
-            .flat_map(|(namespace_name, types)| {
-                types
-                    .iter()
-                    .map(move |framework_type| (namespace_name, framework_type))
-            })
-            .collect();
+/// One parsed type file: the type, its path relative to `xml/`, and the `DocId`s of its
+/// members that exist in the framework.
+type ParsedType = (EcmaType, String, HashSet<String>);
 
-        let parsed: Vec<Option<(EcmaType, String, HashSet<String>)>> = jobs
-            .par_iter()
-            .map(|(namespace_name, framework_type)| {
-                let relative_path = frameworks::type_file(namespace_name, &framework_type.id);
-                let text = std::fs::read_to_string(xml_root.join(&relative_path)).ok()?;
+/// Parse every type file of the selected namespaces, in parallel. A file that is missing or
+/// fails to parse becomes `None` (a parse failure also prints a warning).
+fn parse_types(
+    xml_root: &Path,
+    framework: &Framework,
+    selected: &[(&String, &[FrameworkType])],
+) -> Vec<Option<ParsedType>> {
+    let jobs: Vec<(&String, &FrameworkType)> = selected
+        .iter()
+        .flat_map(|(namespace_name, types)| {
+            types
+                .iter()
+                .map(move |framework_type| (*namespace_name, framework_type))
+        })
+        .collect();
 
-                match ecma::parse_type(
-                    &text,
-                    &framework.moniker,
-                    namespace_name,
-                    &framework_type.members,
-                ) {
-                    Ok(ecma_type) => {
-                        Some((ecma_type, relative_path, framework_type.members.clone()))
-                    }
-                    Err(error) => {
-                        eprintln!("warning: {relative_path}: {error:#}");
-                        None
-                    }
+    jobs.par_iter()
+        .map(|(namespace_name, framework_type)| {
+            let relative_path = frameworks::type_file(namespace_name, &framework_type.id);
+            let text = std::fs::read_to_string(xml_root.join(&relative_path)).ok()?;
+
+            match ecma::parse_type(
+                &text,
+                &framework.moniker,
+                namespace_name,
+                &framework_type.members,
+            ) {
+                Ok(ecma_type) => Some((ecma_type, relative_path, framework_type.members.clone())),
+                Err(error) => {
+                    eprintln!("warning: {relative_path}: {error:#}");
+                    None
                 }
-            })
-            .collect();
-
-        let missing_files = parsed.iter().filter(|entry| entry.is_none()).count();
-        let mut types = Vec::new();
-        let mut namespaces: BTreeMap<String, NamespaceEntry> = BTreeMap::new();
-        let mut links = HashMap::new();
-        let mut by_docid = HashMap::new();
-
-        for (namespace_name, _) in framework.namespaces.iter().filter(|(namespace_name, _)| {
-            ns_filter.is_none_or(|filter_pattern| glob_match(filter_pattern, namespace_name))
-        }) {
-            let docs = std::fs::read_to_string(xml_root.join(format!("ns-{namespace_name}.xml")))
-                .ok()
-                .and_then(|xml| ecma::parse_namespace_docs(&xml).ok())
-                .unwrap_or_default();
-            let url = format!("{}/index.html", namespace_dir(namespace_name));
-            links.insert(
-                namespace_name.clone(),
-                LinkTarget {
-                    url: url.clone(),
-                    short: namespace_name.clone(),
-                    qualified: namespace_name.clone(),
-                    class: "mod",
-                },
-            );
-            namespaces.insert(
-                namespace_name.clone(),
-                NamespaceEntry {
-                    name: namespace_name.clone(),
-                    url,
-                    docs,
-                    ..Default::default()
-                },
-            );
-        }
-
-        for (ecma_type, relative_path, member_ids) in parsed.into_iter().flatten() {
-            let type_index = types.len();
-            let url = type_url(&ecma_type.namespace, &ecma_type.docid, ecma_type.kind);
-            let anchors = member_anchors(&ecma_type.members);
-            // Nested types are written `Outer+Inner` in ECMA names; C# writes `Outer.Inner`.
-            let display = ecma_type.name.replace('+', ".");
-            let type_simple = simple_name(&display).to_string();
-            links.insert(
-                ecma_type.docid.clone(),
-                LinkTarget {
-                    url: url.clone(),
-                    short: display.clone(),
-                    qualified: display.clone(),
-                    class: ecma_type.kind.rustdoc_class(),
-                },
-            );
-            let mut members = Vec::with_capacity(ecma_type.members.len());
-
-            for (member, anchor) in ecma_type.members.iter().zip(anchors) {
-                let short = if member.kind == MemberKind::Constructor {
-                    type_simple.clone()
-                } else {
-                    member.name.clone()
-                };
-                let target = LinkTarget {
-                    url: format!("{url}#{anchor}"),
-                    qualified: format!("{display}.{short}"),
-                    short,
-                    class: member_class(member.kind),
-                };
-                links
-                    .entry(group_key(&member.docid).to_string())
-                    .or_insert_with(|| target.clone());
-                links.insert(strip_docid_prefix(&member.docid).to_string(), target);
-                members.push(MemberEntry {
-                    name: member.name.clone(),
-                    kind: member.kind,
-                    anchor,
-                });
             }
+        })
+        .collect()
+}
 
-            by_docid.insert(ecma_type.docid.clone(), type_index);
-            namespaces
-                .entry(ecma_type.namespace.clone())
-                .or_default()
-                .types
-                .push(type_index);
-            types.push(TypeEntry {
-                summary: summary_source(&ecma_type.docs),
-                docid: ecma_type.docid,
-                namespace: ecma_type.namespace,
-                name: display,
-                kind: ecma_type.kind,
-                base: ecma_type.base,
+/// Collects the pieces of a `Model` while the namespaces and types are read.
+#[derive(Default)]
+struct ModelBuilder {
+    types: Vec<TypeEntry>,
+    namespaces: BTreeMap<String, NamespaceEntry>,
+    links: HashMap<String, LinkTarget>,
+    by_docid: HashMap<String, usize>,
+}
+
+impl ModelBuilder {
+    /// Register a namespace and its page link; its docs come from `xml/ns-<name>.xml`.
+    fn add_namespace(&mut self, xml_root: &Path, namespace_name: &str) {
+        let docs = std::fs::read_to_string(xml_root.join(format!("ns-{namespace_name}.xml")))
+            .ok()
+            .and_then(|xml| ecma::parse_namespace_docs(&xml).ok())
+            .unwrap_or_default();
+        let url = format!("{}/index.html", namespace_dir(namespace_name));
+
+        self.links.insert(
+            namespace_name.to_string(),
+            LinkTarget {
+                url: url.clone(),
+                short: namespace_name.to_string(),
+                qualified: namespace_name.to_string(),
+                class: "mod",
+            },
+        );
+        self.namespaces.insert(
+            namespace_name.to_string(),
+            NamespaceEntry {
+                name: namespace_name.to_string(),
                 url,
-                obsolete: ecma_type.obsolete.is_some(),
-                experimental: ecma_type.experimental,
-                xml_rel: relative_path,
-                members,
-                member_ids,
+                docs,
+                ..Default::default()
+            },
+        );
+    }
+
+    /// Register a type and all of its members, with their page links.
+    fn add_type(&mut self, (ecma_type, relative_path, member_ids): ParsedType) {
+        let type_index = self.types.len();
+        let url = type_url(&ecma_type.namespace, &ecma_type.docid, ecma_type.kind);
+        let anchors = member_anchors(&ecma_type.members);
+        // Nested types are written `Outer+Inner` in ECMA names; C# writes `Outer.Inner`.
+        let display = ecma_type.name.replace('+', ".");
+        let type_simple = simple_name(&display).to_string();
+
+        self.links.insert(
+            ecma_type.docid.clone(),
+            LinkTarget {
+                url: url.clone(),
+                short: display.clone(),
+                qualified: display.clone(),
+                class: ecma_type.kind.rustdoc_class(),
+            },
+        );
+
+        let mut members = Vec::with_capacity(ecma_type.members.len());
+
+        for (member, anchor) in ecma_type.members.iter().zip(anchors) {
+            let short = if member.kind == MemberKind::Constructor {
+                type_simple.clone()
+            } else {
+                member.name.clone()
+            };
+            let target = LinkTarget {
+                url: format!("{url}#{anchor}"),
+                qualified: format!("{display}.{short}"),
+                short,
+                class: member_class(member.kind),
+            };
+
+            self.links
+                .entry(group_key(&member.docid).to_string())
+                .or_insert_with(|| target.clone());
+            self.links
+                .insert(strip_docid_prefix(&member.docid).to_string(), target);
+            members.push(MemberEntry {
+                name: member.name.clone(),
+                kind: member.kind,
+                anchor,
             });
         }
 
-        // Sort the types of each namespace by name.
-        for namespace_entry in namespaces.values_mut() {
+        self.by_docid.insert(ecma_type.docid.clone(), type_index);
+        self.namespaces
+            .entry(ecma_type.namespace.clone())
+            .or_default()
+            .types
+            .push(type_index);
+        self.types.push(TypeEntry {
+            summary: summary_source(&ecma_type.docs),
+            docid: ecma_type.docid,
+            namespace: ecma_type.namespace,
+            name: display,
+            kind: ecma_type.kind,
+            base: ecma_type.base,
+            url,
+            obsolete: ecma_type.obsolete.is_some(),
+            experimental: ecma_type.experimental,
+            xml_rel: relative_path,
+            members,
+            member_ids,
+        });
+    }
+
+    /// Sort the types of each namespace by name.
+    fn sort_types_by_name(&mut self) {
+        let types = &self.types;
+
+        for namespace_entry in self.namespaces.values_mut() {
             namespace_entry.types.sort_by(|left, right| {
                 types[*left]
                     .name
@@ -327,16 +341,18 @@ impl Model {
                     .cmp(&types[*right].name.to_lowercase())
             });
         }
+    }
 
-        // The parent is the longest existing namespace that is a dotted prefix.
-        let names: Vec<String> = namespaces.keys().cloned().collect();
+    /// The parent of a namespace is the longest existing namespace that is a dotted prefix.
+    fn link_parent_namespaces(&mut self) {
+        let names: Vec<String> = self.namespaces.keys().cloned().collect();
 
         for name in &names {
             let mut parent = None;
             let mut current = name.as_str();
 
             while let Some((ancestor, _)) = current.rsplit_once('.') {
-                if namespaces.contains_key(ancestor) {
+                if self.namespaces.contains_key(ancestor) {
                     parent = Some(ancestor.to_string());
                     break;
                 }
@@ -344,25 +360,56 @@ impl Model {
             }
 
             if let Some(ancestor) = &parent {
-                namespaces
+                self.namespaces
                     .get_mut(ancestor)
                     .unwrap()
                     .children
                     .push(name.clone());
             }
 
-            namespaces.get_mut(name).unwrap().parent = parent;
+            self.namespaces.get_mut(name).unwrap().parent = parent;
         }
+    }
 
-        Ok(Model {
+    fn finish(self, framework: &Framework, xml_root: &Path, missing_files: usize) -> Model {
+        Model {
             moniker: framework.moniker.clone(),
             xml_root: xml_root.to_path_buf(),
-            types,
-            namespaces,
-            links,
-            by_docid,
+            types: self.types,
+            namespaces: self.namespaces,
+            links: self.links,
+            by_docid: self.by_docid,
             missing_files,
-        })
+        }
+    }
+}
+
+impl Model {
+    /// Read every type of the framework. `ns_filter` limits the namespaces (see `glob_match`).
+    pub fn build(xml_root: &Path, framework: &Framework, ns_filter: Option<&str>) -> Model {
+        let selected: Vec<(&String, &[FrameworkType])> = framework
+            .namespaces
+            .iter()
+            .filter(|(name, _)| ns_filter.is_none_or(|pattern| glob_match(pattern, name)))
+            .map(|(name, types)| (name, types.as_slice()))
+            .collect();
+
+        let parsed = parse_types(xml_root, framework, &selected);
+        let missing_files = parsed.iter().filter(|entry| entry.is_none()).count();
+
+        let mut builder = ModelBuilder::default();
+
+        for (name, _) in &selected {
+            builder.add_namespace(xml_root, name);
+        }
+
+        for parsed_type in parsed.into_iter().flatten() {
+            builder.add_type(parsed_type);
+        }
+
+        builder.sort_types_by_name();
+        builder.link_parent_namespaces();
+        builder.finish(framework, xml_root, missing_files)
     }
 
     /// Resolve a cref (`T:System.String`) or xref uid (`System.String.Format*`).

@@ -8,6 +8,7 @@ use crate::highlight::{self, escape};
 use crate::model::{self, Model};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use roxmltree::Node;
+use std::fmt::Write as _;
 use std::path::Path;
 
 pub struct DocContext<'a> {
@@ -34,8 +35,8 @@ pub struct Docs {
 }
 
 fn is_placeholder(html: &str) -> bool {
-    let t = html.trim();
-    t.is_empty() || t == "To be added." || t == "<p>To be added.</p>"
+    let trimmed = html.trim();
+    trimmed.is_empty() || trimmed == "To be added." || trimmed == "<p>To be added.</p>"
 }
 
 pub fn parse_docs(source: &str, context: &DocContext) -> Docs {
@@ -45,11 +46,11 @@ pub fn parse_docs(source: &str, context: &DocContext) -> Docs {
         return parsed;
     }
 
-    let Ok(doc) = roxmltree::Document::parse(source) else {
+    let Ok(document) = roxmltree::Document::parse(source) else {
         return parsed;
     };
 
-    for node in doc
+    for node in document
         .root_element()
         .children()
         .filter(roxmltree::Node::is_element)
@@ -103,10 +104,14 @@ pub fn summary_html(source: &str, context: &DocContext) -> String {
     }
 
     match roxmltree::Document::parse(source) {
-        Ok(doc) => {
-            let h = children_html(doc.root_element(), context);
+        Ok(document) => {
+            let rendered = children_html(document.root_element(), context);
 
-            if is_placeholder(&h) { String::new() } else { h }
+            if is_placeholder(&rendered) {
+                String::new()
+            } else {
+                rendered
+            }
         }
         Err(_) => String::new(),
     }
@@ -118,7 +123,7 @@ pub fn first_sentence_text(html: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
     match text.find(". ") {
-        Some(i) if i < 300 => text[..=i].to_string(),
+        Some(sentence_end) if sentence_end < 300 => text[..=sentence_end].to_string(),
         _ if text.chars().count() > 300 => text.chars().take(297).collect::<String>() + "…",
         _ => text,
     }
@@ -155,15 +160,15 @@ pub fn link_html(
     }
 
     let (href, class, display) = match context.model.resolve(cref) {
-        Some(t) => {
+        Some(target) => {
             let display = if name_with_type {
-                &t.qualified
+                &target.qualified
             } else {
-                &t.short
+                &target.short
             };
             (
-                format!("{}{}", context.root, t.url),
-                t.class,
+                format!("{}{}", context.root, target.url),
+                target.class,
                 display.clone(),
             )
         }
@@ -214,11 +219,11 @@ fn has_block_markdown(text: &str) -> bool {
         || text.contains("|---")
         || text.contains("| ---")
         || text.lines().any(|line| {
-            let t = line.trim_start();
-            t.starts_with("## ")
-                || t.starts_with("# ")
-                || t.starts_with("### ")
-                || t.starts_with("> [!")
+            let trimmed = line.trim_start();
+            trimmed.starts_with("## ")
+                || trimmed.starts_with("# ")
+                || trimmed.starts_with("### ")
+                || trimmed.starts_with("> [!")
         })
 }
 
@@ -261,11 +266,11 @@ fn text_html(text: &str, context: &DocContext) -> String {
     // Escape HTML in the prose (so `List<T>` stays text), then let markdown do the rest.
     let source = strip_inline_includes(&rewrite_xrefs(&escape_md_text(&collapsed), context));
     let html = render_markdown(&source, 0);
-    let t = html.trim();
-    let inner = t
+    let trimmed = html.trim();
+    let inner = trimmed
         .strip_prefix("<p>")
-        .and_then(|r| r.strip_suffix("</p>"))
-        .unwrap_or(t);
+        .and_then(|rest| rest.strip_suffix("</p>"))
+        .unwrap_or(trimmed);
 
     format!("{lead}{inner}{trail}")
 }
@@ -318,12 +323,18 @@ fn node_html(node: Node, context: &DocContext, output: &mut String) {
     match node.tag_name().name() {
         "see" | "seealso" => {
             if let Some(cref) = node.attribute("cref") {
-                let text = node.text().map(str::trim).filter(|t| !t.is_empty());
+                let text = node
+                    .text()
+                    .map(str::trim)
+                    .filter(|trimmed| !trimmed.is_empty());
                 output.push_str(&link_html(cref, text, false, context));
             } else if let Some(word) = node.attribute("langword") {
                 output.push_str(&langword_html(word));
             } else if let Some(href) = node.attribute("href").map(str::trim) {
-                let text = node.text().map(str::trim).filter(|t| !t.is_empty());
+                let text = node
+                    .text()
+                    .map(str::trim)
+                    .filter(|trimmed| !trimmed.is_empty());
 
                 if let Some(uid) = href.strip_prefix("xref:") {
                     output.push_str(&link_html(uid, text, false, context));
@@ -337,19 +348,23 @@ fn node_html(node: Node, context: &DocContext, output: &mut String) {
                 } else {
                     inner
                 };
-                output.push_str(&format!(
+                let _ = write!(
+                    output,
                     "<a href=\"{}\">{inner}</a>",
                     escape(&absolute_learn(href))
-                ));
+                );
             }
         }
         "paramref" | "typeparamref" => {
-            output.push_str(&format!(
+            let _ = write!(
+                output,
                 "<code>{}</code>",
                 escape(node.attribute("name").unwrap_or_default())
-            ));
+            );
         }
-        "c" => output.push_str(&format!("<code>{}</code>", children_html(node, context))),
+        "c" => {
+            let _ = write!(output, "<code>{}</code>", children_html(node, context));
+        }
         "code" => {
             let text = node.text().unwrap_or_default();
             output.push_str(&code_block(&highlight::csharp_plain(&dedent(text)), ""));
@@ -357,19 +372,21 @@ fn node_html(node: Node, context: &DocContext, output: &mut String) {
 
         // A <para> may contain <code> or <list>: never nest those blocks inside <p>.
         "para" | "p" => output.push_str(&paragraphs(&children_html(node, context))),
-        "b" | "strong" => output.push_str(&format!(
-            "<strong>{}</strong>",
-            children_html(node, context)
-        )),
-        "i" | "em" => output.push_str(&format!("<em>{}</em>", children_html(node, context))),
+        "b" | "strong" => {
+            let _ = write!(output, "<strong>{}</strong>", children_html(node, context));
+        }
+        "i" | "em" => {
+            let _ = write!(output, "<em>{}</em>", children_html(node, context));
+        }
         "br" => output.push_str("<br>"),
         "a" => {
             let href = node.attribute("href").unwrap_or("#");
-            output.push_str(&format!(
+            let _ = write!(
+                output,
                 "<a href=\"{}\">{}</a>",
                 escape(&absolute_learn(href)),
                 children_html(node, context)
-            ));
+            );
         }
         "list" => list_html(node, context, output),
         "format" => {
@@ -402,9 +419,10 @@ fn list_html(node: Node, context: &DocContext, output: &mut String) {
             };
             let term = part(item, "term").unwrap_or_default();
             let desc = part(item, "description").unwrap_or_default();
-            output.push_str(&format!(
+            let _ = write!(
+                output,
                 "<tr><{cell}>{term}</{cell}><{cell}>{desc}</{cell}></tr>"
-            ));
+            );
         }
 
         output.push_str("</table>");
@@ -413,7 +431,7 @@ fn list_html(node: Node, context: &DocContext, output: &mut String) {
     }
 
     let tag = if kind == "number" { "ol" } else { "ul" };
-    output.push_str(&format!("<{tag}>"));
+    let _ = write!(output, "<{tag}>");
 
     for item in node.children().filter(|child| child.has_tag_name("item")) {
         let term = part(item, "term");
@@ -422,7 +440,7 @@ fn list_html(node: Node, context: &DocContext, output: &mut String) {
 
         match (term, desc) {
             (Some(term), Some(description)) => {
-                output.push_str(&format!("<strong>{term}</strong> — {description}"))
+                let _ = write!(output, "<strong>{term}</strong> — {description}");
             }
             (Some(term), None) => output.push_str(&term),
             (None, Some(description)) => output.push_str(&description),
@@ -432,7 +450,7 @@ fn list_html(node: Node, context: &DocContext, output: &mut String) {
         output.push_str("</li>");
     }
 
-    output.push_str(&format!("</{tag}>"));
+    let _ = write!(output, "</{tag}>");
 }
 
 fn absolute_learn(href: &str) -> String {
@@ -452,22 +470,22 @@ fn expand_tabs(text: &str) -> String {
     }
 
     let mut output = String::with_capacity(text.len() + 32);
-    let mut col = 0;
+    let mut column = 0;
 
     for ch in text.chars() {
         match ch {
             '\t' => {
-                let n = 4 - col % 4;
-                output.extend(std::iter::repeat_n(' ', n));
-                col += n;
+                let spaces = 4 - column % 4;
+                output.extend(std::iter::repeat_n(' ', spaces));
+                column += spaces;
             }
             '\n' => {
                 output.push(ch);
-                col = 0;
+                column = 0;
             }
             _ => {
                 output.push(ch);
-                col += 1;
+                column += 1;
             }
         }
     }
@@ -487,7 +505,7 @@ pub fn dedent(text: &str) -> String {
     let end = lines
         .iter()
         .rposition(|line| !line.trim().is_empty())
-        .map_or(0, |i| i + 1);
+        .map_or(0, |offset| offset + 1);
     let lines = &lines[start..end.max(start)];
     let indent = lines
         .iter()
@@ -535,8 +553,8 @@ fn block_start(text: &str) -> Option<&'static str> {
     let rest = text.strip_prefix('<')?;
     BLOCK_ELEMENTS.iter().copied().find(|name| {
         rest.strip_prefix(name)
-            .and_then(|r| r.chars().next())
-            .is_some_and(|c| c == '>' || c == ' ' || c == '/')
+            .and_then(|remainder| remainder.chars().next())
+            .is_some_and(|ch| ch == '>' || ch == ' ' || ch == '/')
     })
 }
 
@@ -545,17 +563,17 @@ fn element_end(html: &str, start: usize, name: &str) -> usize {
     let open = format!("<{name}");
     let close = format!("</{name}>");
     let mut depth = 0;
-    let mut i = start;
+    let mut position = start;
 
-    while i < html.len() {
-        let rest = &html[i..];
+    while position < html.len() {
+        let rest = &html[position..];
 
         if rest.starts_with(&close) {
             depth -= 1;
-            i += close.len();
+            position += close.len();
 
             if depth == 0 {
-                return i;
+                return position;
             }
             continue;
         }
@@ -563,7 +581,7 @@ fn element_end(html: &str, start: usize, name: &str) -> usize {
         if rest.starts_with(&open) && block_start(rest) == Some(name) {
             depth += 1;
         }
-        i += rest.chars().next().map_or(1, char::len_utf8);
+        position += rest.chars().next().map_or(1, char::len_utf8);
     }
 
     html.len()
@@ -576,11 +594,11 @@ pub fn paragraphs(html: &str) -> String {
     let mut output = String::with_capacity(html.len() + 16);
     let mut inline = String::new();
     let flush = |inline: &mut String, output: &mut String| {
-        let t = inline.trim();
+        let trimmed = inline.trim();
 
-        if !t.is_empty() {
+        if !trimmed.is_empty() {
             output.push_str("<p>");
-            output.push_str(t);
+            output.push_str(trimmed);
             output.push_str("</p>");
         }
 
@@ -613,24 +631,24 @@ pub fn paragraphs(html: &str) -> String {
 // Markdown
 // ---------------------------------------------------------------------------
 
-fn attr<'a>(directive: &'a str, name: &str) -> Option<&'a str> {
-    let pat = format!("{name}=\"");
-    let start = directive.find(&pat)? + pat.len();
+fn attr<'tag>(directive: &'tag str, name: &str) -> Option<&'tag str> {
+    let pattern = format!("{name}=\"");
+    let start = directive.find(&pattern)? + pattern.len();
     let end = directive[start..].find('"')? + start;
 
     Some(&directive[start..end])
 }
 
 /// Load a snippet file region: `id="snippet1"` matches `// <snippet1>` … `// </snippet1>`.
-pub fn load_snippet(repo: &Path, source: &str, id: Option<&str>) -> Option<String> {
+pub fn load_snippet(repo: &Path, source: &str, snippet_id: Option<&str>) -> Option<String> {
     let relative_path = source.trim_start_matches("~/").trim_start_matches('/');
     let text = std::fs::read_to_string(repo.join(relative_path)).ok()?;
     let text = text.trim_start_matches('\u{feff}');
 
-    let Some(id) = id else {
+    let Some(snippet_id) = snippet_id else {
         return Some(dedent(text));
     };
-    let lowercase_id = id.to_lowercase();
+    let lowercase_id = snippet_id.to_lowercase();
     let open = format!("<{lowercase_id}>");
     let close = format!("</{lowercase_id}>");
     let mut collecting = false;
@@ -681,14 +699,14 @@ fn learn_snippet_url(source: &str) -> String {
 }
 
 /// Rewrite DocFX-specific syntax into `CommonMark` + inline HTML.
-fn preprocess_markdown(src: &str, context: &DocContext) -> String {
-    let mut output = String::with_capacity(src.len() + 64);
+fn preprocess_markdown(markdown: &str, context: &DocContext) -> String {
+    let mut output = String::with_capacity(markdown.len() + 64);
     // A CDATA block is often indented as a whole, which would turn every line into an
     // indented code block. Remove the shared indentation first.
-    let src = dedent(src);
+    let markdown = dedent(markdown);
     let mut in_fence = false;
 
-    for line in src.lines() {
+    for line in markdown.lines() {
         let trimmed = line.trim();
         // Fenced code is passed through unchanged (no xref or alert rewriting inside code).
         if trimmed.starts_with("```") {
@@ -732,10 +750,13 @@ fn preprocess_markdown(src: &str, context: &DocContext) -> String {
             {
                 match load_snippet(context.repo, source, attr(trimmed, "id")) {
                     Some(code) => push_fenced(&mut output, &code),
-                    None => output.push_str(&format!(
-                        "\n{indent}<a href=\"{}\">View C# example source</a>\n",
-                        learn_snippet_url(source)
-                    )),
+                    None => {
+                        let _ = write!(
+                            output,
+                            "\n{indent}<a href=\"{}\">View C# example source</a>\n",
+                            learn_snippet_url(source)
+                        );
+                    }
                 }
             }
             continue;
@@ -773,13 +794,13 @@ fn preprocess_markdown(src: &str, context: &DocContext) -> String {
         // an empty `<div id>` is an HTML block in CommonMark and keeps the target.
         if let Some(name) = trimmed
             .strip_prefix("<a name=\"")
-            .and_then(|r| r.split_once("\"></a>"))
+            .and_then(|after_prefix| after_prefix.split_once("\"></a>"))
             .filter(|(_, rest)| rest.trim().is_empty())
-            .map(|(n, _)| n)
+            .map(|(anchor_name, _)| anchor_name)
         {
             // The blank line ends the HTML block; otherwise a `## Heading` right below
             // would be swallowed into it as raw text.
-            output.push_str(&format!("<div id=\"{}\"></div>\n\n", escape(name)));
+            let _ = write!(output, "<div id=\"{}\"></div>\n\n", escape(name));
             continue;
         }
 
@@ -854,7 +875,7 @@ fn xml_doc_tags_to_html(line: &str, context: &DocContext) -> String {
 
         if prefix == "<c>" {
             if let Some(close_start) = tail.find("</c>") {
-                output.push_str(&format!("<code>{}</code>", &tail[3..close_start]));
+                let _ = write!(output, "<code>{}</code>", &tail[3..close_start]);
                 rest = &tail[close_start + 4..];
             } else {
                 output.push_str("&lt;c&gt;");
@@ -888,8 +909,9 @@ fn xml_doc_tags_to_html(line: &str, context: &DocContext) -> String {
         // Tolerate a missing closing quote: `<see cref="T:Foo`1>`.
         let cref = attr(tag, "cref").or_else(|| {
             tag.find("cref=\"").map(|tag_start| {
-                tag[tag_start + 6..]
-                    .trim_end_matches(|c: char| matches!(c, '>' | '/' | '"') || c.is_whitespace())
+                tag[tag_start + 6..].trim_end_matches(|ch: char| {
+                    matches!(ch, '>' | '/' | '"') || ch.is_whitespace()
+                })
             })
         });
         let html = if let Some(cref) = cref {
@@ -974,7 +996,7 @@ fn rewrite_xrefs(line: &str, context: &DocContext) -> String {
         let after = &rest[start + 6..];
         // A uid never contains whitespace; `<xref:Foo.Bar, the …` (missing `>`) ends at the space.
         let whitespace_end = after
-            .find(|c: char| c.is_whitespace())
+            .find(|ch: char| ch.is_whitespace())
             .unwrap_or(after.len());
         let (uid, consumed) = match after.find('>') {
             Some(close) if close < whitespace_end => (&after[..close], close + 1),
@@ -1135,9 +1157,9 @@ pub fn code_block(highlighted: &str, extra_attrs: &str) -> String {
     )
 }
 
-fn shift(level: HeadingLevel, by: u8) -> HeadingLevel {
-    let n = (level as u8 + by).min(6);
-    HeadingLevel::try_from(n as usize).unwrap_or(HeadingLevel::H6)
+fn shift(level: HeadingLevel, amount: u8) -> HeadingLevel {
+    let level_number = (level as u8 + amount).min(6);
+    HeadingLevel::try_from(level_number as usize).unwrap_or(HeadingLevel::H6)
 }
 
 #[cfg(test)]

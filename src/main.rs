@@ -32,7 +32,7 @@ use std::time::Instant;
 /// | `CSDOC_OUT`       | `target/doc`                     | output directory                         |
 /// | `CSDOC_NS`        | all                              | only namespaces matching, e.g. `System*` |
 fn main() -> Result<()> {
-    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let framework = env("CSDOC_FRAMEWORK").unwrap_or_else(|| "net-10.0".into());
     let output_dir = PathBuf::from(env("CSDOC_OUT").unwrap_or_else(|| "target/doc".into()));
     let ns = env("CSDOC_NS");
@@ -41,12 +41,12 @@ fn main() -> Result<()> {
         PathBuf::from(dir)
     } else {
         let repo = fetch::default_repo_dir();
-        let t = Instant::now();
+        let started = Instant::now();
         fetch::fetch(&repo)?;
         println!(
             "Fetched {} in {:.1}s ({})",
             repo.display(),
-            t.elapsed().as_secs_f64(),
+            started.elapsed().as_secs_f64(),
             fetch::revision(&repo).unwrap_or_default()
         );
 
@@ -76,20 +76,20 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
         fw.type_count()
     );
 
-    let t = Instant::now();
-    let model = model::Model::build(&xml, &fw, ns)?;
+    let started = Instant::now();
+    let model = model::Model::build(&xml, &fw, ns);
     println!(
         "Indexed {} namespaces, {} types, {} members in {:.1}s ({} type files missing)",
         model.namespaces.len(),
         model.types.len(),
         model.member_count(),
-        t.elapsed().as_secs_f64(),
+        started.elapsed().as_secs_f64(),
         model.missing_files
     );
 
-    let t = Instant::now();
+    let started = Instant::now();
     let version = format!(".NET {}", framework.trim_start_matches("net-"));
-    let source_rev = fetch::revision(repo).map_or_default(|r| format!("(api-docs {r})"));
+    let source_rev = fetch::revision(repo).map_or_default(|report| format!("(api-docs {report})"));
     let assets = assets::Assets::load()?;
     println!(
         "Using rustdoc {} frontend from {}",
@@ -110,13 +110,16 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
         println!("Dumped {n} runnable example blocks for tools/example-runner");
     }
 
+    // Only shown with one decimal, so the rounding of a huge byte count does not matter.
+    #[allow(clippy::cast_precision_loss)]
+    let megabytes = stats.bytes as f64 / 1_048_576.0;
+
     println!(
-        "Wrote {} files + {} rustdoc assets ({:.1} MB) to {} in {:.1}s{}",
+        "Wrote {} files + {} rustdoc assets ({megabytes:.1} MB) to {} in {:.1}s{}",
         stats.pages,
         stats.assets,
-        stats.bytes as f64 / 1_048_576.0,
         output_dir.display(),
-        t.elapsed().as_secs_f64(),
+        started.elapsed().as_secs_f64(),
         if stats.failed > 0 {
             format!(", {} pages failed", stats.failed)
         } else {
@@ -134,17 +137,17 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
 
 /// Print a local link check of the generated site (informational; never fails the build).
 fn report_links(output_dir: &Path) {
-    let t = Instant::now();
-    let r = linkcheck::check(output_dir);
+    let started = Instant::now();
+    let report = linkcheck::check(output_dir);
     println!(
         "Checked {} local links in {} files in {:.1}s: {} broken",
-        r.links,
-        r.files,
-        t.elapsed().as_secs_f64(),
-        r.broken.len()
+        report.links,
+        report.files,
+        started.elapsed().as_secs_f64(),
+        report.broken.len()
     );
 
-    for (file, href) in r.broken.iter().take(20) {
+    for (file, href) in report.broken.iter().take(20) {
         println!(
             "  {} -> {href}",
             file.strip_prefix(output_dir).unwrap_or(file).display()
