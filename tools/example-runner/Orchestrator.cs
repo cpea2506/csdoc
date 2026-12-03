@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -12,23 +13,20 @@ namespace ExampleRunner;
 /// The whole pipeline: copy this project to a work folder, generate and compile the snippets
 /// there, run them twice under supervision, and merge the results into data/.
 /// </summary>
-internal static class Orchestrator
+internal static partial class Orchestrator
 {
     private const int MaximumBuildRounds = 20;
     private const int MaximumRestartsPerShard = 5000;
     private const string RunnerAssemblyName = "ExampleRunner.dll";
 
-    private static readonly string[] BuildArguments =
-    {
-        "build", "-c", "Release", "-nologo", "-v", "q",
-    };
+    private static readonly string[] BuildArguments = ["build", "-c", "Release", "-nologo", "-v", "q"];
 
-    private static readonly Regex SnippetErrorPattern =
-        new(@"(S_[0-9a-f]{16})\.cs\(\d+,\d+\): error", RegexOptions.Compiled);
+    [GeneratedRegex(@"(S_[0-9a-f]{16})\.cs\(\d+,\d+\): error", RegexOptions.Compiled)]
+    private static partial Regex SnippetErrorPattern { get; }
 
     internal static int Run(string[] arguments)
     {
-        OrchestratorOptions options = OrchestratorOptions.TryParse(arguments);
+        var options = OrchestratorOptions.TryParse(arguments);
         if (options == null)
         {
             Console.Error.WriteLine(
@@ -36,11 +34,10 @@ internal static class Orchestrator
             return 2;
         }
 
-        string projectDirectory = Path.Combine(options.WorkDirectory, "proj");
-        string scratchDirectory = Path.Combine(options.WorkDirectory, "cwd");
-        string runnerAssembly = Path.Combine(
-            projectDirectory, "bin", "Release", "net10.0", RunnerAssemblyName);
-        string blocksPath = options.BlocksPath;
+        var projectDirectory = Path.Combine(options.WorkDirectory, "proj");
+        var scratchDirectory = Path.Combine(options.WorkDirectory, "cwd");
+        var runnerAssembly = Path.Combine(projectDirectory, "bin", "Release", "net10.0", RunnerAssemblyName);
+        var blocksPath = options.BlocksPath;
 
         if (!options.Resume)
         {
@@ -51,17 +48,18 @@ internal static class Orchestrator
             }
 
             Console.WriteLine("1/4 building the runner");
-            DotnetResult initialBuild = DotnetProcess.Run(projectDirectory, BuildArguments);
+            var initialBuild = DotnetProcess.Run(projectDirectory, BuildArguments);
+
             if (initialBuild.ExitCode != 0)
             {
                 Console.WriteLine(initialBuild.Output);
                 return 1;
             }
 
-            string snippetsDirectory = Path.Combine(projectDirectory, "Snippets");
-            DotnetResult generation = DotnetProcess.Run(
+            var snippetsDirectory = Path.Combine(projectDirectory, "Snippets");
+            var generation = DotnetProcess.Run(
                 projectDirectory,
-                new[] { runnerAssembly, "gen", blocksPath, snippetsDirectory });
+                [runnerAssembly, "gen", blocksPath, snippetsDirectory]);
             Console.Write(generation.Output);
 
             Console.WriteLine("2/4 compiling snippets (dropping the ones that do not compile)");
@@ -72,13 +70,13 @@ internal static class Orchestrator
         }
 
         Console.WriteLine("3/4 running, forward then reverse");
-        string forwardResultsPath = RunPass(
+        var forwardResultsPath = RunPass(
             "forward", reverse: false, options, runnerAssembly, scratchDirectory);
-        string reverseResultsPath = RunPass(
+        var reverseResultsPath = RunPass(
             "reverse", reverse: true, options, runnerAssembly, scratchDirectory);
 
         Console.WriteLine("4/4 merging");
-        string dataPath = Path.Combine(RepositoryDirectory(), "data", "example-outputs.jsonl");
+        var dataPath = Path.Combine(RepositoryDirectory(), "data", "example-outputs.jsonl");
         OutputMerger.Merge(dataPath, forwardResultsPath, reverseResultsPath, blocksPath);
         Console.WriteLine($"wrote {dataPath}");
         return 0;
@@ -106,7 +104,7 @@ internal static class Orchestrator
         string projectDirectory,
         string scratchDirectory)
     {
-        foreach (string directory in new[] { projectDirectory, scratchDirectory })
+        foreach (var directory in new[] { projectDirectory, scratchDirectory })
         {
             if (Directory.Exists(directory))
             {
@@ -119,25 +117,26 @@ internal static class Orchestrator
 
         if (Directory.Exists(workDirectory))
         {
-            IEnumerable<string> staleMarkers = Directory
+            var staleMarkers = Directory
                 .GetFiles(workDirectory, "results-*")
-                .Where(file => file.EndsWith(".current")
-                    || file.EndsWith(".done")
-                    || file.EndsWith(".log"));
+                .Where(file => file.EndsWith(".current", StringComparison.Ordinal)
+                    || file.EndsWith(".done", StringComparison.Ordinal)
+                    || file.EndsWith(".log", StringComparison.Ordinal));
 
-            foreach (string marker in staleMarkers)
+            foreach (var marker in staleMarkers)
             {
                 File.Delete(marker);
             }
         }
 
-        string sourceDirectory = SourceDirectory();
-        string[] projectFiles = Directory
-            .GetFiles(sourceDirectory, "*.cs")
-            .Append(Path.Combine(sourceDirectory, "ExampleRunner.csproj"))
-            .ToArray();
+        var sourceDirectory = SourceDirectory();
+        string[] projectFiles =
+        [
+            .. Directory .GetFiles(sourceDirectory, "*.cs"),
+            Path.Combine(sourceDirectory, "ExampleRunner.csproj"),
+        ];
 
-        foreach (string projectFile in projectFiles)
+        foreach (var projectFile in projectFiles)
         {
             File.Copy(projectFile, Path.Combine(projectDirectory, Path.GetFileName(projectFile)));
         }
@@ -145,7 +144,7 @@ internal static class Orchestrator
 
     private static string LimitBlocks(string blocksPath, OrchestratorOptions options)
     {
-        string limitedPath = Path.Combine(options.WorkDirectory, "blocks-limited.jsonl");
+        var limitedPath = Path.Combine(options.WorkDirectory, "blocks-limited.jsonl");
         File.WriteAllLines(limitedPath, File.ReadLines(blocksPath).Take(options.Limit));
         return limitedPath;
     }
@@ -155,23 +154,22 @@ internal static class Orchestrator
     /// </summary>
     private static bool CompileDroppingFailures(string projectDirectory, string snippetsDirectory)
     {
-        int droppedTotal = 0;
+        var droppedTotal = 0;
 
         for (int round = 1; round <= MaximumBuildRounds; round++)
         {
-            DotnetResult build = DotnetProcess.Run(projectDirectory, BuildArguments);
+            var build = DotnetProcess.Run(projectDirectory, BuildArguments);
             if (build.ExitCode == 0)
             {
-                int compiled = Directory.GetFiles(snippetsDirectory, "*.cs").Length;
+                var compiled = Directory.GetFiles(snippetsDirectory, "*.cs").Length;
                 Console.WriteLine($"  {compiled} snippets compile");
                 return true;
             }
 
-            List<string> rejected = SnippetErrorPattern
+            List<string> rejected = [.. SnippetErrorPattern
                 .Matches(build.Output)
                 .Select(match => match.Groups[1].Value)
-                .Distinct()
-                .ToList();
+                .Distinct()];
 
             if (rejected.Count == 0)
             {
@@ -180,7 +178,7 @@ internal static class Orchestrator
                 return false;
             }
 
-            foreach (string snippetName in rejected)
+            foreach (var snippetName in rejected)
             {
                 File.Delete(Path.Combine(snippetsDirectory, snippetName + ".cs"));
             }
@@ -203,9 +201,9 @@ internal static class Orchestrator
         string runnerAssembly,
         string scratchDirectory)
     {
-        string resultsPath = Path.Combine(options.WorkDirectory, $"results-{passName}.jsonl");
+        var resultsPath = Path.Combine(options.WorkDirectory, $"results-{passName}.jsonl");
 
-        Task[] shardTasks = Enumerable
+        Task[] shardTasks = [.. Enumerable
             .Range(0, options.ShardCount)
             .Select(shard => Task.Run(() => Supervise(
                 runnerAssembly,
@@ -213,11 +211,10 @@ internal static class Orchestrator
                 shard,
                 options.ShardCount,
                 scratchDirectory,
-                reverse)))
-            .ToArray();
+                reverse)))];
         Task.WaitAll(shardTasks);
 
-        IEnumerable<string> allLines = Enumerable
+        var allLines = Enumerable
             .Range(0, options.ShardCount)
             .SelectMany(shard => File.ReadLines($"{resultsPath}.{shard}"));
         File.WriteAllLines(resultsPath, allLines);
@@ -241,34 +238,34 @@ internal static class Orchestrator
 
         for (int restart = 0; restart < MaximumRestartsPerShard; restart++)
         {
-            List<string> arguments = new()
-            {
+            List<string> arguments =
+            [
                 runnerAssembly,
                 "run",
                 shardResultsPath,
-                shard.ToString(),
-                shardCount.ToString(),
-            };
+                shard.ToString(CultureInfo.InvariantCulture),
+                shardCount.ToString(CultureInfo.InvariantCulture)
+            ];
             if (reverse)
             {
                 arguments.Add("reverse");
             }
 
-            DotnetResult run = DotnetProcess.RunQuietly(scratchDirectory, arguments);
+            var run = DotnetProcess.RunQuietly(scratchDirectory, arguments);
 
-            bool finished = run.ExitCode == 0
+            var finished = run.ExitCode == 0
                 && File.Exists(SnippetRunner.DoneMarkerPath(shardResultsPath));
             if (finished)
             {
                 return;
             }
 
-            string currentMarker = SnippetRunner.CurrentMarkerPath(shardResultsPath);
-            bool crashed = run.ExitCode != SnippetRunner.ExitCodeTimeout
+            var currentMarker = SnippetRunner.CurrentMarkerPath(shardResultsPath);
+            var crashed = run.ExitCode != SnippetRunner.ExitCodeTimeout
                 && File.Exists(currentMarker);
             if (crashed)
             {
-                string crashedHash = File.ReadAllText(currentMarker).Trim();
+                var crashedHash = File.ReadAllText(currentMarker).Trim();
                 ResultStore.AppendResult(
                     shardResultsPath,
                     new ResultRecord(crashedHash, ResultRecord.StatusCrash, string.Empty));

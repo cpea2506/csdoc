@@ -16,9 +16,9 @@ internal static class SnippetGenerator
     {
         Directory.CreateDirectory(snippetsDirectory);
 
-        int written = 0;
-        int denied = 0;
-        foreach (BlockRecord block in ResultStore.ReadBlocks(blocksPath))
+        var written = 0;
+        var denied = 0;
+        foreach (var block in ResultStore.ReadBlocks(blocksPath))
         {
             if (DenyList.IsDenied(block.Code))
             {
@@ -26,7 +26,7 @@ internal static class SnippetGenerator
                 continue;
             }
 
-            string path = Path.Combine(snippetsDirectory, $"{TypePrefix}{block.Hash}.cs");
+            var path = Path.Combine(snippetsDirectory, $"{TypePrefix}{block.Hash}.cs");
             File.WriteAllText(path, BuildSource(block));
             written++;
         }
@@ -43,15 +43,15 @@ internal static class SnippetGenerator
     {
         string[] lines = block.Code.Replace("\r\n", "\n").Split('\n');
 
-        int bodyStart = 0;
-        StringBuilder usings = new();
+        var bodyStart = 0;
+        var usings = new StringBuilder();
         while (bodyStart < lines.Length && IsUsingOrBlank(lines[bodyStart]))
         {
             usings.AppendLine(lines[bodyStart]);
             bodyStart++;
         }
 
-        string body = string.Join("\n", lines.Skip(bodyStart));
+        var body = string.Join("\n", lines.Skip(bodyStart));
 
         return $"using System;\n{usings}\n"
             + $"static class {TypePrefix}{block.Hash}\n"
@@ -65,7 +65,7 @@ internal static class SnippetGenerator
 
     private static bool IsUsingOrBlank(string line)
     {
-        bool isUsing = line.StartsWith("using ") && line.EndsWith(";");
+        var isUsing = line.StartsWith("using ", StringComparison.Ordinal) && line.EndsWith(';');
         return isUsing || line.Length == 0;
     }
 }

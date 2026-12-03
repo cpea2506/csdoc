@@ -7,7 +7,7 @@ namespace ExampleRunner;
 internal sealed record DotnetResult(int ExitCode, string Output);
 
 /// <summary>
-/// Starts the <c>dotnet</c> host the same way on Windows, macOS and Linux.
+/// Starts the <c>dotnet</c> host.
 /// </summary>
 internal static class DotnetProcess
 {
@@ -16,9 +16,9 @@ internal static class DotnetProcess
     /// </summary>
     internal static DotnetResult Run(string workingDirectory, IEnumerable<string> arguments)
     {
-        using Process process = Start(workingDirectory, arguments);
+        using var process = Start(workingDirectory, arguments);
 
-        StringBuilder output = new();
+        var output = new StringBuilder();
         process.OutputDataReceived += (_, eventArguments) =>
         {
             lock (output)
@@ -46,9 +46,9 @@ internal static class DotnetProcess
     /// </summary>
     internal static DotnetResult RunQuietly(string workingDirectory, IEnumerable<string> arguments)
     {
-        using Process process = Start(workingDirectory, arguments);
+        using var process = Start(workingDirectory, arguments);
 
-        StringBuilder errors = new();
+        var errors = new StringBuilder();
         process.OutputDataReceived += (_, _) =>
         {
         };
@@ -69,14 +69,14 @@ internal static class DotnetProcess
 
     private static Process Start(string workingDirectory, IEnumerable<string> arguments)
     {
-        ProcessStartInfo startInfo = new("dotnet")
+        var startInfo = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
 
-        foreach (string argument in arguments)
+        foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
         }

@@ -44,16 +44,16 @@ internal static class SnippetRunner
 
     internal static int Run(string resultsPath, int shard, int shardCount, bool reverse)
     {
-        HashSet<string> decided = ResultStore.ReadDecidedHashes(resultsPath);
-        List<Type> snippetTypes = FindSnippetTypes(reverse);
+        var decided = ResultStore.ReadDecidedHashes(resultsPath);
+        var snippetTypes = FindSnippetTypes(reverse);
 
         // Exception messages and number formats would otherwise follow this machine's locale.
         CultureInfo.DefaultThreadCurrentCulture = FixedCulture;
         CultureInfo.DefaultThreadCurrentUICulture = FixedCulture;
 
-        using StreamWriter resultsWriter = new(resultsPath, append: true) { AutoFlush = true };
+        using var resultsWriter = new StreamWriter(resultsPath, append: true) { AutoFlush = true };
 
-        int completed = 0;
+        var completed = 0;
         for (int index = 0; index < snippetTypes.Count; index++)
         {
             if (index % shardCount != shard)
@@ -61,15 +61,15 @@ internal static class SnippetRunner
                 continue;
             }
 
-            Type snippetType = snippetTypes[index];
-            string hash = snippetType.Name.Substring(SnippetGenerator.TypePrefix.Length);
+            var snippetType = snippetTypes[index];
+            var hash = snippetType.Name[SnippetGenerator.TypePrefix.Length..];
             if (decided.Contains(hash))
             {
                 continue;
             }
 
             File.WriteAllText(CurrentMarkerPath(resultsPath), hash);
-            ResultRecord result = Execute(snippetType, hash);
+            var result = Execute(snippetType, hash);
             resultsWriter.WriteLine(ResultStore.FormatResult(result));
 
             if (result.Status == ResultRecord.StatusTimeout)
@@ -92,12 +92,11 @@ internal static class SnippetRunner
 
     private static List<Type> FindSnippetTypes(bool reverse)
     {
-        List<Type> snippetTypes = Assembly
+        List<Type> snippetTypes = [.. Assembly
             .GetExecutingAssembly()
             .GetTypes()
-            .Where(type => type.Name.StartsWith(SnippetGenerator.TypePrefix))
-            .OrderBy(type => type.Name, StringComparer.Ordinal)
-            .ToList();
+            .Where(type => type.Name.StartsWith(SnippetGenerator.TypePrefix, StringComparison.Ordinal))
+            .OrderBy(type => type.Name, StringComparer.Ordinal)];
 
         if (reverse)
         {
@@ -109,25 +108,25 @@ internal static class SnippetRunner
 
     private static ResultRecord Execute(Type snippetType, string hash)
     {
-        MethodInfo runMethod = snippetType.GetMethod("Run");
-        CappedWriter capturedOutput = new();
-        string status = ResultRecord.StatusOk;
+        var runMethod = snippetType.GetMethod("Run");
+        var capturedOutput = new CappedWriter();
+        var status = ResultRecord.StatusOk;
 
-        TextWriter originalOutput = Console.Out;
+        var originalOutput = Console.Out;
         Console.SetOut(capturedOutput);
         Console.SetIn(TextReader.Null);
 
         bool finishedInTime;
         try
         {
-            Thread worker = new(() =>
+            var worker = new Thread(() =>
             {
                 CultureInfo.CurrentCulture = FixedCulture;
                 CultureInfo.CurrentUICulture = FixedCulture;
 
                 try
                 {
-                    Task task = (Task)runMethod.Invoke(null, null);
+                    var task = (Task)runMethod.Invoke(null, null);
                     task.GetAwaiter().GetResult();
                 }
                 catch (Exception)

@@ -8,6 +8,7 @@
 //   run   <results.jsonl> <shard> <shards> [reverse]             run snippets, append results
 //   merge <data.jsonl> <results-a.jsonl> <results-b.jsonl>       keep outputs both runs agree on
 using System;
+using System.Globalization;
 using System.Linq;
 
 namespace ExampleRunner;
@@ -19,13 +20,13 @@ internal static class Program
 
     internal static int Main(string[] arguments)
     {
-        string command = arguments.FirstOrDefault();
+        var command = arguments.FirstOrDefault();
 
         switch (command)
         {
             case "all":
             {
-                return Orchestrator.Run(arguments.Skip(1).ToArray());
+                return Orchestrator.Run([.. arguments.Skip(1)]);
             }
 
             case "gen":
@@ -39,8 +40,8 @@ internal static class Program
             {
                 return SnippetRunner.Run(
                     resultsPath: arguments[1],
-                    shard: int.Parse(arguments[2]),
-                    shardCount: int.Parse(arguments[3]),
+                    shard: int.Parse(arguments[2], CultureInfo.InvariantCulture),
+                    shardCount: int.Parse(arguments[3], CultureInfo.InvariantCulture),
                     reverse: arguments.Length > 4 && arguments[4] == "reverse");
             }
 

@@ -5,7 +5,7 @@ namespace ExampleRunner;
 /// <summary>
 /// Decides which generated blocks must never be run on the author's machine.
 /// </summary>
-internal static class DenyList
+internal static partial class DenyList
 {
     // Processes, network, registry, native memory, exits and key reads.
     private const string DangerousApis =
@@ -20,9 +20,8 @@ internal static class DenyList
         + @"|GetTempPath|GetFolderPath"
         + @"|Path\.(DirectorySeparatorChar|AltDirectorySeparatorChar|PathSeparator|GetInvalid)";
 
-    private static readonly Regex Pattern = new(
-        DangerousApis + "|" + MachineSpecificApis,
-        RegexOptions.Compiled);
+    [GeneratedRegex($"{DangerousApis}|{MachineSpecificApis}", RegexOptions.Compiled)]
+    private static partial Regex Pattern { get; }
 
     internal static bool IsDenied(string code)
     {

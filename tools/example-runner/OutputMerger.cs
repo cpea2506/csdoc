@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -12,14 +11,14 @@ namespace ExampleRunner;
 /// Turns two runs into the cache csdoc reads: keeps outputs both runs agree on, and drops empty,
 /// long or odd ones and any that mention this machine.
 /// </summary>
-internal static class OutputMerger
+internal static partial class OutputMerger
 {
     private const int MaximumLines = 25;
     private const int MaximumCharacters = 1500;
     private const int MinimumLeakLength = 3;
 
-    private static readonly Regex LocalPathPattern =
-        new(@"[A-Za-z]:\\|/home/|/Users/", RegexOptions.Compiled);
+    [GeneratedRegex(@"[A-Za-z]:\\|/home/|/Users/", RegexOptions.Compiled)]
+    private static partial Regex LocalPathPattern { get; }
 
     internal static int Merge(
         string dataPath,
@@ -27,16 +26,13 @@ internal static class OutputMerger
         string reverseResultsPath,
         string blocksPath = null)
     {
-        Dictionary<string, string> forward = LoadOkOutputs(forwardResultsPath);
-        Dictionary<string, string> reverse = LoadOkOutputs(reverseResultsPath);
+        var forward = LoadOkOutputs(forwardResultsPath);
+        var reverse = LoadOkOutputs(reverseResultsPath);
 
         if (blocksPath != null)
         {
             // Results cached from older runs may belong to blocks that no longer exist.
-            HashSet<string> currentHashes = ResultStore
-                .ReadBlocks(blocksPath)
-                .Select(block => block.Hash)
-                .ToHashSet();
+            HashSet<string> currentHashes = [.. ResultStore.ReadBlocks(blocksPath).Select(block => block.Hash)];
 
             forward = forward
                 .Where(entry => currentHashes.Contains(entry.Key))
@@ -44,14 +40,14 @@ internal static class OutputMerger
         }
 
         string[] localNames = FindLocalNames();
-        MergeStatistics statistics = new();
-        List<string> dataLines = new();
+        var statistics = new MergeStatistics();
+        List<string> dataLines = [];
 
-        foreach (KeyValuePair<string, string> entry in forward.OrderBy(
+        foreach (var entry in forward.OrderBy(
             pair => pair.Key,
             StringComparer.Ordinal))
         {
-            bool agreed = reverse.TryGetValue(entry.Key, out string otherOutput)
+            var agreed = reverse.TryGetValue(entry.Key, out var otherOutput)
                 && otherOutput == entry.Value;
             if (!agreed)
             {
@@ -59,7 +55,7 @@ internal static class OutputMerger
                 continue;
             }
 
-            string text = Normalize(entry.Value);
+            var text = Normalize(entry.Value);
             if (string.IsNullOrWhiteSpace(text))
             {
                 statistics.Empty++;
@@ -79,7 +75,7 @@ internal static class OutputMerger
             }
         }
 
-        string content = string.Join("\n", dataLines) + (dataLines.Count > 0 ? "\n" : string.Empty);
+        var content = string.Join("\n", dataLines) + (dataLines.Count > 0 ? "\n" : string.Empty);
         File.WriteAllText(dataPath, content);
 
         Console.WriteLine(
@@ -91,8 +87,8 @@ internal static class OutputMerger
 
     private static Dictionary<string, string> LoadOkOutputs(string resultsPath)
     {
-        Dictionary<string, string> outputs = new();
-        foreach (ResultRecord record in ResultStore.ReadResults(resultsPath))
+        Dictionary<string, string> outputs = [];
+        foreach (var record in ResultStore.ReadResults(resultsPath))
         {
             if (record.IsOk)
             {
@@ -108,8 +104,8 @@ internal static class OutputMerger
     /// </summary>
     private static string Normalize(string rawOutput)
     {
-        string unixText = rawOutput.Replace("\r\n", "\n").Replace("\r", "\n");
-        IEnumerable<string> lines = unixText
+        var unixText = rawOutput.Replace("\r\n", "\n").Replace("\r", "\n");
+        var lines = unixText
             .TrimEnd('\n', ' ', '\t')
             .Split('\n')
             .Select(line => line.TrimEnd());
@@ -119,8 +115,8 @@ internal static class OutputMerger
 
     private static bool IsTooLongOrOdd(string text)
     {
-        int lineCount = text.Count(character => character == '\n') + 1;
-        bool hasControlCharacter = text.Any(
+        var lineCount = text.Count(character => character == '\n') + 1;
+        var hasControlCharacter = text.Any(
             character => char.IsControl(character) && character != '\n' && character != '\t');
 
         return lineCount > MaximumLines
@@ -131,7 +127,7 @@ internal static class OutputMerger
 
     private static bool MentionsLocalName(string text, string[] localNames)
     {
-        bool containsKnownName = localNames.Any(
+        var containsKnownName = localNames.Any(
             name => text.Contains(name, StringComparison.OrdinalIgnoreCase));
 
         return containsKnownName || LocalPathPattern.IsMatch(text);
@@ -140,18 +136,16 @@ internal static class OutputMerger
     private static string[] FindLocalNames()
     {
         string[] candidates =
-        {
+        [
             Environment.UserName,
             Environment.MachineName,
             Environment.CurrentDirectory,
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Path.GetTempPath().TrimEnd('\\', '/'),
             AppContext.BaseDirectory.TrimEnd('\\', '/'),
-        };
+        ];
 
-        return candidates
-            .Where(name => !string.IsNullOrWhiteSpace(name) && name.Length >= MinimumLeakLength)
-            .ToArray();
+        return [.. candidates.Where(name => !string.IsNullOrWhiteSpace(name) && name.Length >= MinimumLeakLength)];
     }
 
     private sealed class MergeStatistics

@@ -10,16 +10,17 @@ namespace ExampleRunner;
 /// <summary>
 /// Reads and writes the JSON-lines files the pipeline passes around.
 /// </summary>
-internal static class ResultStore
+internal static partial class ResultStore
 {
-    private static readonly Regex ShardSuffix = new(@"\.\d+$", RegexOptions.Compiled);
+    [GeneratedRegex(@"\.\d+$", RegexOptions.Compiled)]
+    private static partial Regex ShardSuffix { get; }
 
     internal static IEnumerable<BlockRecord> ReadBlocks(string blocksPath)
     {
-        foreach (string line in File.ReadLines(blocksPath))
+        foreach (var line in File.ReadLines(blocksPath))
         {
-            using JsonDocument document = JsonDocument.Parse(line);
-            JsonElement root = document.RootElement;
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
 
             yield return new BlockRecord(
                 Hash: root.GetProperty("h").GetString(),
@@ -32,17 +33,17 @@ internal static class ResultStore
     /// </summary>
     internal static IEnumerable<ResultRecord> ReadResults(string resultsPath)
     {
-        using FileStream stream = new(
+        using var stream = new FileStream(
             resultsPath,
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite);
-        using StreamReader reader = new(stream);
+        using var reader = new StreamReader(stream);
 
         string line;
         while ((line = reader.ReadLine()) != null)
         {
-            ResultRecord record = TryParseResult(line);
+            var record = TryParseResult(line);
             if (record != null)
             {
                 yield return record;
@@ -71,18 +72,18 @@ internal static class ResultStore
     /// </summary>
     internal static HashSet<string> ReadDecidedHashes(string shardResultsPath)
     {
-        string fullPath = Path.GetFullPath(shardResultsPath);
-        string directory = Path.GetDirectoryName(fullPath);
-        string stem = ShardSuffix.Replace(Path.GetFileName(fullPath), string.Empty);
+        var fullPath = Path.GetFullPath(shardResultsPath);
+        var directory = Path.GetDirectoryName(fullPath);
+        var stem = ShardSuffix.Replace(Path.GetFileName(fullPath), string.Empty);
 
-        IEnumerable<string> shardFiles = Directory
+        var shardFiles = Directory
             .GetFiles(directory, stem + ".*")
             .Where(file => ShardSuffix.IsMatch(file));
 
-        HashSet<string> decided = new();
-        foreach (string shardFile in shardFiles)
+        HashSet<string> decided = [];
+        foreach (var shardFile in shardFiles)
         {
-            foreach (ResultRecord record in ReadResults(shardFile))
+            foreach (var record in ReadResults(shardFile))
             {
                 decided.Add(record.Hash);
             }
@@ -95,8 +96,8 @@ internal static class ResultStore
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(line);
-            JsonElement root = document.RootElement;
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
 
             return new ResultRecord(
                 Hash: root.GetProperty("h").GetString(),

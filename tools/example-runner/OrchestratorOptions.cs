@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -41,24 +42,24 @@ internal sealed class OrchestratorOptions
             return null;
         }
 
-        string defaultWorkDirectory = Path.Combine(Path.GetTempPath(), "csdoc-examples");
+        var defaultWorkDirectory = Path.Combine(Path.GetTempPath(), "csdoc-examples");
 
         return new OrchestratorOptions
         {
             BlocksPath = Path.GetFullPath(arguments[0]),
             WorkDirectory = Path.GetFullPath(
                 ReadValue(arguments, "--work") ?? defaultWorkDirectory),
-            Limit = int.Parse(ReadValue(arguments, "--limit") ?? "0"),
+            Limit = int.Parse(ReadValue(arguments, "--limit") ?? "0", CultureInfo.InvariantCulture),
             ShardCount = int.Parse(
-                ReadValue(arguments, "--shards") ?? DefaultShardCount.ToString()),
+                ReadValue(arguments, "--shards") ?? DefaultShardCount.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture),
             Resume = arguments.Contains("--resume"),
         };
     }
 
     private static string ReadValue(string[] arguments, string name)
     {
-        int position = Array.IndexOf(arguments, name);
-        bool hasValue = position >= 0 && position + 1 < arguments.Length;
+        var position = Array.IndexOf(arguments, name);
+        var hasValue = position >= 0 && position + 1 < arguments.Length;
 
         return hasValue ? arguments[position + 1] : null;
     }
