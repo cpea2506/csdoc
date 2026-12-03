@@ -19,7 +19,7 @@ csdoc adds no hand-written prose. If a description or example is wrong, fix it u
 
 ## Example output comments
 
-Generated examples show what they print, like Microsoft's snippets (`// The example displays the following output:`). csdoc never runs code at build time; the output comes from `data/example-outputs.jsonl`, keyed by a hash of each block's exact code. A block whose code changed has a new hash and shows no output until the file is refreshed. To refresh it (needs the .NET SDK, about an hour):
+Generated examples are whole programs in the style of Microsoft's snippets (using directives, a namespace, a named class and `Main`), each followed by what it printed (`// The example displays the following output:`). Their sample data is fixed, so every run prints the same thing. csdoc never runs code at build time; the output comes from `data/example-outputs.jsonl`, keyed by a hash of each block's exact code. An example whose code changed has a new hash and no recorded output, so it is left out of the site until the file is refreshed: csdoc never shows an example that was not run. To refresh it (needs the .NET SDK, about an hour):
 
 ```sh
 CSDOC_DUMP_EXAMPLES=target/blocks.jsonl cargo run --release

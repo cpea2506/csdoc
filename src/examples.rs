@@ -59,67 +59,129 @@ impl Builder {
         }
     }
 
-    fn finish(self, extra: BTreeSet<String>) -> String {
-        let mut output = String::new();
+    /// Turn the collected lines into a whole program in the style of the .NET docs: using
+    /// directives, a namespace, a named class and a `Main` method. Returns `None` when the code
+    /// needs input we cannot invent (method parameters, generic wrappers) or prints nothing,
+    /// because an example without output teaches little and cannot be checked.
+    fn finish(self, extra: BTreeSet<String>, class_name: &str) -> Option<String> {
+        if !self.params.is_empty() || self.generic.is_some() {
+            return None;
+        }
+
+        let source = self.lines.join("\n");
+
+        if !source.contains("Console.Write") {
+            return None;
+        }
+
         let mut usings: BTreeSet<String> = self
             .usings
             .iter()
             .map(std::string::ToString::to_string)
             .collect();
-        usings.extend(
-            extra
-                .into_iter()
-                .filter(|namespace| namespace != "System" && !namespace.is_empty()),
-        );
+
+        usings.extend(extra.into_iter().filter(|namespace| !namespace.is_empty()));
+        usings.insert("System".to_string());
+
+        let is_async = source.contains("await ");
+
+        if is_async {
+            usings.insert("System.Threading.Tasks".to_string());
+        }
+
+        let parts = split_program(&source);
+        let mut output = String::new();
 
         for namespace in &usings {
             let _ = writeln!(output, "using {namespace};");
         }
 
-        if !usings.is_empty() {
-            output.push('\n');
+        let _ = write!(
+            output,
+            "\nnamespace Examples;\n\npublic class {class_name}\n{{\n"
+        );
+
+        for method in &parts.methods {
+            output.push_str(&indent(method, 1));
+            output.push_str("\n\n");
         }
 
-        if self.params.is_empty() && self.generic.is_none() {
-            output.push_str(&self.lines.join("\n"));
-        } else {
-            let parameters: Vec<String> = self
-                .params
-                .iter()
-                .map(|(type_name, parameter_name)| format!("{type_name} {parameter_name}"))
-                .collect();
-            let is_async = self.lines.iter().any(|line| line.contains("await "));
-            let return_type = if is_async { "async Task" } else { "void" };
-            let (type_parameters, where_clauses) = match &self.generic {
-                Some((type_parameter_list, where_clause)) => (
-                    format!("<{type_parameter_list}>"),
-                    format!("\n    {where_clause}"),
-                ),
-                None => (String::new(), String::new()),
-            };
-            let _ = write!(
-                output,
-                "{return_type} Example{type_parameters}({}){where_clauses}\n{{\n",
-                parameters.join(", ")
-            );
+        let main_type = if is_async { "async Task" } else { "void" };
 
-            for line in &self.lines {
-                if line.is_empty() {
-                    output.push('\n');
-                }
+        let _ = write!(output, "    public static {main_type} Main()\n    {{\n");
+        output.push_str(&indent(&parts.statements, 2));
+        output.push_str("\n    }\n}");
 
-                for indented_line in line.lines() {
-                    output.push_str("    ");
-                    output.push_str(indented_line);
-                    output.push('\n');
-                }
-            }
-
-            output.push('}');
+        for declaration in &parts.types {
+            output.push_str("\n\n");
+            output.push_str(declaration);
         }
 
-        output
+        Some(output)
     }
+}
+
+/// The pieces of a block that was written as top-level statements.
+struct ProgramParts {
+    statements: String,
+    methods: Vec<String>,
+    types: Vec<String>,
+}
+
+/// Sort the blank-line separated chunks of a block: type declarations go after the program
+/// class, `static` methods go inside it, and everything else is the body of `Main`.
+fn split_program(source: &str) -> ProgramParts {
+    let mut statements = Vec::new();
+    let mut methods = Vec::new();
+    let mut types = Vec::new();
+
+    for chunk in source.split("\n\n") {
+        let declaration = chunk
+            .lines()
+            .find(|line| !line.trim_start().starts_with('['))
+            .unwrap_or("")
+            .trim_start();
+
+        let is_type = [
+            "class ",
+            "partial class ",
+            "static class ",
+            "record ",
+            "enum ",
+            "struct ",
+        ]
+        .iter()
+        .any(|keyword| declaration.starts_with(keyword));
+
+        if is_type {
+            types.push(chunk.to_string());
+        } else if declaration.starts_with("static ") {
+            methods.push(chunk.to_string());
+        } else {
+            statements.push(chunk);
+        }
+    }
+
+    ProgramParts {
+        statements: statements.join("\n\n"),
+        methods,
+        types,
+    }
+}
+
+fn indent(text: &str, levels: usize) -> String {
+    let padding = "    ".repeat(levels);
+
+    text.lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{padding}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub struct ExampleGenerator<'a> {
@@ -214,6 +276,7 @@ fn known_attribute_argument(attribute: &str, parameter_name: &str) -> Option<Str
         ("AttributeUsage", "validOn") => "AttributeTargets.Class".into(),
         ("CallerArgumentExpression", "parameterName") => "\"condition\"".into(),
         ("MethodImpl", "methodImplOptions") => "MethodImplOptions.AggressiveInlining".into(),
+        ("JsonPropertyName", "name") => "\"name\"".into(),
         ("JsonDerivedType", "derivedType") => "typeof(Dog)".into(),
         ("JsonDerivedType", "typeDiscriminator") => "\"dog\"".into(),
         ("MemberNotNull", "member") => "nameof(Name)".into(),
@@ -245,7 +308,7 @@ fn attribute_template(attribute: &str, attr: &str, builder: &mut Builder) -> Opt
         "JsonSerializable" => {
             builder.usings.insert("System.Text.Json");
             format!(
-                "var json = JsonSerializer.Serialize(new Person(\"Alice\"), AppJsonContext.Default.Person);\nConsole.WriteLine(json);\n\nrecord Person(string Name);\n\n{attr}\npartial class AppJsonContext : JsonSerializerContext\n{{\n}}"
+                "var json = JsonSerializer.Serialize(new Person(\"Ada\"), AppJsonContext.Default.Person);\nConsole.WriteLine(json);\n\nrecord Person(string Name);\n\n{attr}\npartial class AppJsonContext : JsonSerializerContext\n{{\n}}"
             )
         }
         "JsonConverter" => {
@@ -273,11 +336,11 @@ fn attribute_template(attribute: &str, attr: &str, builder: &mut Builder) -> Opt
                 "string"
             };
             format!(
-                "if (TryFind(\"Alice\", out var name))\n{{\n    Console.WriteLine(name.Length);\n}}\n\nstatic bool TryFind(string key, {attr} out {ty} value)\n{{\n    value = key == \"Alice\" ? \"Alice Smith\" : null;\n    return value != null;\n}}"
+                "if (TryFind(\"Ada\", out var name))\n{{\n    Console.WriteLine(name.Length);\n}}\n\nstatic bool TryFind(string key, {attr} out {ty} value)\n{{\n    value = key == \"Ada\" ? \"Ada Lovelace\" : null;\n    return value != null;\n}}"
             )
         }
         "MemberNotNull" => format!(
-            "class Person\n{{\n    public string? Name {{ get; private set; }}\n\n    {attr}\n    public void Load() => Name = \"Alice\";\n}}"
+            "class Person\n{{\n    public string? Name {{ get; private set; }}\n\n    {attr}\n    public void Load() => Name = \"Ada\";\n}}"
         ),
         "JsonDerivedType" => format!(
             "{attr}\nclass Animal\n{{\n    public string Name {{ get; set; }}\n}}\n\nclass Dog : Animal\n{{\n}}"
@@ -584,14 +647,30 @@ impl<'a> ExampleGenerator<'a> {
 
     /// Render the builder, adding using directives for the type's own namespace
     /// and every namespace referenced while generating.
-    fn done(&self, builder: Builder) -> String {
+    fn done(&self, builder: Builder, label: &str) -> Option<String> {
         let mut namespaces = std::mem::take(&mut *self.used_namespaces.borrow_mut());
         namespaces.insert(self.ecma_type.namespace.clone());
         // Only real namespaces: a nested type written `System.Environment.SpecialFolder`
         // would otherwise produce `using System.Environment;`.
         namespaces.retain(|namespace| self.model.namespaces.contains_key(namespace));
 
-        builder.finish(namespaces)
+        builder.finish(namespaces, &self.class_name(label))
+    }
+
+    /// `StringTrimExample`: the type's name, the member's name, then `Example`.
+    fn class_name(&self, label: &str) -> String {
+        let type_name = self.ecma_type.name.split('`').next().unwrap_or_default();
+        let name = format!("{type_name}{label}");
+        let mut letters: Vec<char> = name
+            .chars()
+            .filter(|letter| letter.is_alphanumeric())
+            .collect();
+
+        if let Some(first) = letters.first_mut() {
+            *first = first.to_ascii_uppercase();
+        }
+
+        format!("{}Example", letters.into_iter().collect::<String>())
     }
 
     fn substitute_type_parameter(&self, generic: &str, extra_sig: &str) -> String {
@@ -900,13 +979,13 @@ impl<'a> ExampleGenerator<'a> {
         {
             format!("\"{format}\"")
         } else if lname == "message" {
-            "\"Something went wrong.\"".into()
+            "\"Houston, we have a problem.\"".into()
         } else if lname.contains("searchpattern") {
             "\"*.txt\"".into()
         } else if lname == "pattern" {
             "@\"\\d+\"".into()
         } else if lname == "json" {
-            "\"{\\\"name\\\":\\\"Alice\\\"}\"".into()
+            "\"{\\\"name\\\":\\\"Ada\\\"}\"".into()
         } else if lname == "culturename" || lname == "culture" {
             "\"en-US\"".into()
         } else if lname.starts_with("host") {
@@ -920,9 +999,9 @@ impl<'a> ExampleGenerator<'a> {
         } else if lname.contains("separator") || lname.contains("delimiter") {
             "\",\"".into()
         } else if lname.contains("name") {
-            "\"name\"".into()
+            "\"Ada Lovelace\"".into()
         } else {
-            "\"text\"".into()
+            "\"It works on my machine.\"".into()
         }
     }
 
@@ -930,11 +1009,11 @@ impl<'a> ExampleGenerator<'a> {
     fn well_known_value(csharp_type: &str, builder: &mut Builder) -> Option<String> {
         Some(match csharp_type {
             "TimeSpan" => "TimeSpan.FromSeconds(1)".into(),
-            "DateTime" => "DateTime.Now".into(),
-            "DateTimeOffset" => "DateTimeOffset.Now".into(),
-            "DateOnly" => "DateOnly.FromDateTime(DateTime.Today)".into(),
-            "TimeOnly" => "TimeOnly.FromDateTime(DateTime.Now)".into(),
-            "Guid" => "Guid.NewGuid()".into(),
+            "DateTime" => "new DateTime(1985, 10, 26, 1, 21, 0)".into(),
+            "DateTimeOffset" => "new DateTimeOffset(1985, 10, 26, 1, 21, 0, TimeSpan.Zero)".into(),
+            "DateOnly" => "new DateOnly(1985, 10, 26)".into(),
+            "TimeOnly" => "new TimeOnly(1, 21)".into(),
+            "Guid" => "new Guid(\"c0ffee00-dead-beef-cafe-000000000042\")".into(),
             "Half" => "(Half)1.5".into(),
             "NFloat" => "(NFloat)1.5".into(),
             "Complex" => "new Complex(1, 2)".into(),
@@ -942,8 +1021,8 @@ impl<'a> ExampleGenerator<'a> {
             "Type" => "typeof(int)".into(),
             "Version" => "new Version(1, 0)".into(),
             "Uri" => "new Uri(\"https://example.com\")".into(),
-            "Random" => "Random.Shared".into(),
-            "Exception" => "new Exception(\"Something went wrong.\")".into(),
+            "Random" => "new Random(42)".into(),
+            "Exception" => "new Exception(\"Houston, we have a problem.\")".into(),
             "StringComparison" => "StringComparison.Ordinal".into(),
             "StringComparer" => "StringComparer.Ordinal".into(),
             "AsyncCallback" => "ar => { }".into(),
@@ -961,7 +1040,7 @@ impl<'a> ExampleGenerator<'a> {
             }
             "StringBuilder" => {
                 builder.usings.insert("System.Text");
-                "new StringBuilder(\"text\")".into()
+                "new StringBuilder(\"It works on my machine.\")".into()
             }
             "CultureInfo" | "IFormatProvider" => {
                 builder.usings.insert("System.Globalization");
@@ -973,7 +1052,7 @@ impl<'a> ExampleGenerator<'a> {
             }
             "TextReader" | "StringReader" => {
                 builder.usings.insert("System.IO");
-                "new StringReader(\"text\")".into()
+                "new StringReader(\"It works on my machine.\")".into()
             }
             "TextWriter" | "StringWriter" => {
                 builder.usings.insert("System.IO");
@@ -1137,7 +1216,7 @@ impl<'a> ExampleGenerator<'a> {
         }
 
         if elem == "string" {
-            return Some("[\"a\", \"b\", \"c\"]".into());
+            return Some("[\"apple\", \"banana\", \"cherry\"]".into());
         }
 
         Some(format!("[{one}, {one}]"))
@@ -1227,7 +1306,7 @@ impl<'a> ExampleGenerator<'a> {
 
             match csharp_type.as_str() {
                 "int" => Some((csharp_type, ["1", "2", "3"])),
-                "string" => Some((csharp_type, [r#""a""#, r#""b""#, r#""c""#])),
+                "string" => Some((csharp_type, [r#""apple""#, r#""banana""#, r#""cherry""#])),
                 _ => None,
             }
         };
@@ -1288,7 +1367,7 @@ impl<'a> ExampleGenerator<'a> {
         match (elem, missing) {
             ("int", false) => "x => x > 1".into(),
             ("int", true) => "x => x > 99".into(),
-            ("string", false) => r#"x => x == "b""#.into(),
+            ("string", false) => r#"x => x == "banana""#.into(),
             ("string", true) => r#"x => x == "z""#.into(),
             _ => "x => true".into(),
         }
@@ -1957,7 +2036,7 @@ impl<'a> ExampleGenerator<'a> {
 
         let builder = self.member_builder(member)?;
 
-        Some(self.done(builder))
+        self.done(builder, &member.name)
     }
 
     /// Pick the simplest public member of a kind, preferring non-generic, non-obsolete ones.
@@ -2042,7 +2121,7 @@ impl<'a> ExampleGenerator<'a> {
         };
         builder.lines.push(code);
 
-        Some(self.done(builder))
+        self.done(builder, "")
     }
 
     /// The arguments of the attribute's constructor: those of `ctor`, or else of the public
@@ -2105,30 +2184,64 @@ impl<'a> ExampleGenerator<'a> {
             usage.contains("AttributeTargets.All")
                 || usage.contains(&format!("AttributeTargets.{target}"))
         };
-        Some(if allows("Property") {
-            format!("class Person\n{{\n    {attr}\n    public string Name {{ get; set; }}\n}}")
-        } else if allows("Method") {
+        // Reading the attribute back through reflection gives the example something to print.
+        let print_attributes = |target: &str, declaration: String| {
             format!(
-                "class OrderService\n{{\n    {attr}\n    public void PlaceOrder()\n    {{\n    }}\n}}"
+                "foreach (var attribute in {target}.GetCustomAttributes(false))\n{{\n    Console.WriteLine(attribute.GetType().Name);\n}}\n\n{declaration}"
+            )
+        };
+
+        Some(if allows("Property") {
+            print_attributes(
+                "typeof(Person).GetProperty(\"Name\")!",
+                format!("class Person\n{{\n    {attr}\n    public string Name {{ get; set; }}\n}}"),
+            )
+        } else if allows("Method") {
+            print_attributes(
+                "typeof(OrderService).GetMethod(\"PlaceOrder\")!",
+                format!(
+                    "class OrderService\n{{\n    {attr}\n    public void PlaceOrder()\n    {{\n    }}\n}}"
+                ),
             )
         } else if allows("Class") {
-            format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}")
+            print_attributes(
+                "typeof(Person)",
+                format!("{attr}\nclass Person\n{{\n    public string Name {{ get; set; }}\n}}"),
+            )
         } else if allows("Constructor") {
-            format!("class Person\n{{\n    {attr}\n    public Person()\n    {{\n    }}\n}}")
+            print_attributes(
+                "typeof(Person).GetConstructor(Type.EmptyTypes)!",
+                format!("class Person\n{{\n    {attr}\n    public Person()\n    {{\n    }}\n}}"),
+            )
         } else if allows("Field") {
-            format!("class Counter\n{{\n    {attr}\n    private int count;\n}}")
+            print_attributes(
+                "typeof(Counter).GetField(\"count\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!",
+                format!("class Counter\n{{\n    {attr}\n    private int count;\n}}"),
+            )
         } else if allows("Parameter") {
             format!(
                 "class Greeter\n{{\n    public void Greet({attr} string name)\n    {{\n    }}\n}}"
             )
         } else if allows("Enum") {
-            format!("{attr}\nenum Color\n{{\n    Red,\n    Green,\n    Blue,\n}}")
+            print_attributes(
+                "typeof(Color)",
+                format!("{attr}\nenum Color\n{{\n    Red,\n    Green,\n    Blue,\n}}"),
+            )
         } else if allows("Struct") {
-            format!("{attr}\nstruct Point\n{{\n    public int X;\n    public int Y;\n}}")
+            print_attributes(
+                "typeof(Point)",
+                format!("{attr}\nstruct Point\n{{\n    public int X;\n    public int Y;\n}}"),
+            )
         } else if allows("Interface") {
-            format!("{attr}\ninterface IShape\n{{\n    double Area();\n}}")
+            print_attributes(
+                "typeof(IShape)",
+                format!("{attr}\ninterface IShape\n{{\n    double Area();\n}}"),
+            )
         } else if allows("Delegate") {
-            format!("{attr}\ndelegate int Callback(int value);")
+            print_attributes(
+                "typeof(Callback)",
+                format!("{attr}\ndelegate int Callback(int value);"),
+            )
         } else if allows("ReturnValue") {
             format!(
                 "class Parser\n{{\n    [return: {}\n    public string Parse(string text) => text;\n}}",
@@ -2179,7 +2292,7 @@ impl<'a> ExampleGenerator<'a> {
             .lines
             .push(format!("Console.WriteLine({variable});"));
 
-        Some(self.done(builder))
+        self.done(builder, "")
     }
 
     /// A lambda assigned to the delegate type, then called with sample arguments.
@@ -2225,7 +2338,7 @@ impl<'a> ExampleGenerator<'a> {
         }
 
         if has_by_reference_parameter(&pieces) {
-            return Some(self.done(builder));
+            return self.done(builder, "");
         }
 
         let call = format!("handler({})", args.join(", "));
@@ -2236,7 +2349,7 @@ impl<'a> ExampleGenerator<'a> {
             builder.lines.push(format!("var result = {call};"));
         }
 
-        Some(self.done(builder))
+        self.done(builder, "")
     }
 
     /// Classes, structs, interfaces and attributes: how the type is created or applied.
@@ -2257,7 +2370,7 @@ impl<'a> ExampleGenerator<'a> {
                     && member.param_types == ["System.String"]
             });
             let argument = if msg_ctor {
-                "\"Something went wrong.\""
+                "\"Houston, we have a problem.\""
             } else {
                 ""
             };
@@ -2268,7 +2381,7 @@ impl<'a> ExampleGenerator<'a> {
                     "try\n{{\n    throw new {type_name}({argument});\n}}\ncatch ({type_name} e)\n{{\n    Console.WriteLine(e.Message);\n}}"
                 ));
 
-                return Some(self.done(builder));
+                return self.done(builder, "");
             }
         }
 
@@ -2293,7 +2406,7 @@ impl<'a> ExampleGenerator<'a> {
                     .push(format!("Console.WriteLine({variable}.{});", property.name));
             }
 
-            return Some(self.done(builder));
+            return self.done(builder, "");
         }
 
         // Static classes, interfaces and abstract types: show the simplest method, or else a property.
@@ -2305,7 +2418,7 @@ impl<'a> ExampleGenerator<'a> {
                     .and_then(|member| self.member_builder(member).map(|builder| (member, builder)))
             });
 
-        member.map(|(_, builder)| self.done(builder))
+        member.and_then(|(_, builder)| self.done(builder, ""))
     }
 }
 
@@ -2623,7 +2736,7 @@ mod tests {
             ExampleGenerator::new(&model, &ecma_type)
                 .type_example()
                 .unwrap(),
-            "using System.Text.Json.Serialization;\n\nclass Person\n{\n    [JsonPropertyName(\"name\")]\n    public string Name { get; set; }\n}"
+            "using System;\nusing System.Text.Json.Serialization;\n\nnamespace Examples;\n\npublic class JsonPropertyNameAttributeExample\n{\n    public static void Main()\n    {\n        foreach (var attribute in typeof(Person).GetProperty(\"Name\")!.GetCustomAttributes(false))\n        {\n            Console.WriteLine(attribute.GetType().Name);\n        }\n    }\n}\n\nclass Person\n{\n    [JsonPropertyName(\"name\")]\n    public string Name { get; set; }\n}"
         );
     }
 

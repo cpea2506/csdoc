@@ -83,16 +83,9 @@ fn dumping() -> bool {
     *ON.get_or_init(|| std::env::var_os("CSDOC_DUMP_EXAMPLES").is_some())
 }
 
-/// Blocks wrapped in `Example(...)` need arguments that nobody can supply, so only top-level code runs.
-fn runnable(code: &str) -> bool {
-    !code
-        .lines()
-        .any(|line| line.starts_with("void Example") || line.starts_with("async Task Example"))
-}
-
 /// Remember a block for `write_dump` (only when `CSDOC_DUMP_EXAMPLES` is set).
 pub fn record(code: &str) {
-    if dumping() && runnable(code) {
+    if dumping() {
         dump_slot()
             .lock()
             .unwrap()
@@ -139,12 +132,5 @@ mod tests {
     #[test]
     fn unrecorded_blocks_are_left_alone() {
         assert_eq!(with_output("int x = 1;", "int x = 1;"), "int x = 1;");
-    }
-
-    #[test]
-    fn wrapped_blocks_are_not_runnable() {
-        assert!(runnable("Console.WriteLine(1);"));
-        assert!(!runnable("void Example(string s)\n{\n}"));
-        assert!(!runnable("async Task Example()\n{\n}"));
     }
 }

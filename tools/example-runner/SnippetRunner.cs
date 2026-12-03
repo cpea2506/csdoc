@@ -62,7 +62,7 @@ internal static class SnippetRunner
             }
 
             var snippetType = snippetTypes[index];
-            var hash = snippetType.Name[SnippetGenerator.TypePrefix.Length..];
+            var hash = snippetType.Namespace[SnippetGenerator.TypePrefix.Length..];
             if (decided.Contains(hash))
             {
                 continue;
@@ -95,8 +95,8 @@ internal static class SnippetRunner
         List<Type> snippetTypes = [.. Assembly
             .GetExecutingAssembly()
             .GetTypes()
-            .Where(type => type.Name.StartsWith(SnippetGenerator.TypePrefix, StringComparison.Ordinal))
-            .OrderBy(type => type.Name, StringComparer.Ordinal)];
+            .Where(IsSnippetProgram)
+            .OrderBy(type => type.Namespace, StringComparer.Ordinal)];
 
         if (reverse)
         {
@@ -106,9 +106,25 @@ internal static class SnippetRunner
         return snippetTypes;
     }
 
+    private static bool IsSnippetProgram(Type type)
+    {
+        var inSnippetNamespace =
+            type.Namespace?.StartsWith(SnippetGenerator.TypePrefix, StringComparison.Ordinal) == true;
+
+        return inSnippetNamespace && !type.IsNested && FindMain(type) is not null;
+    }
+
+    private static MethodInfo FindMain(Type type)
+    {
+        return type.GetMethod(
+            "Main",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            Type.EmptyTypes);
+    }
+
     private static ResultRecord Execute(Type snippetType, string hash)
     {
-        var runMethod = snippetType.GetMethod("Run");
+        var runMethod = FindMain(snippetType);
         var capturedOutput = new CappedWriter();
         var status = ResultRecord.StatusOk;
 
@@ -126,8 +142,10 @@ internal static class SnippetRunner
 
                 try
                 {
-                    var task = (Task)runMethod.Invoke(null, null);
-                    task.GetAwaiter().GetResult();
+                    if (runMethod.Invoke(null, null) is Task task)
+                    {
+                        task.GetAwaiter().GetResult();
+                    }
                 }
                 catch (Exception)
                 {

@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
-using System.Text;
 
 namespace ExampleRunner;
 
@@ -11,6 +9,8 @@ namespace ExampleRunner;
 internal static class SnippetGenerator
 {
     internal const string TypePrefix = "S_";
+
+    private const string ExampleNamespace = "namespace Examples;";
 
     internal static int Generate(string blocksPath, string snippetsDirectory)
     {
@@ -36,36 +36,11 @@ internal static class SnippetGenerator
     }
 
     /// <summary>
-    /// Leading <c>using</c> lines stay at file level, so one block's directives cannot clash with
-    /// another's. The rest becomes the body of an async method, which also allows <c>await</c>.
+    /// Every block is a whole program that starts with <c>namespace Examples;</c>. Giving each one
+    /// its own namespace keeps equally named example classes from clashing.
     /// </summary>
     private static string BuildSource(BlockRecord block)
     {
-        string[] lines = block.Code.Replace("\r\n", "\n").Split('\n');
-
-        var bodyStart = 0;
-        var usings = new StringBuilder();
-        while (bodyStart < lines.Length && IsUsingOrBlank(lines[bodyStart]))
-        {
-            usings.AppendLine(lines[bodyStart]);
-            bodyStart++;
-        }
-
-        var body = string.Join("\n", lines.Skip(bodyStart));
-
-        return $"using System;\n{usings}\n"
-            + $"static class {TypePrefix}{block.Hash}\n"
-            + "{\n"
-            + "    public static async System.Threading.Tasks.Task Run()\n"
-            + "    {\n"
-            + $"{body}\n"
-            + "    }\n"
-            + "}\n";
-    }
-
-    private static bool IsUsingOrBlank(string line)
-    {
-        var isUsing = line.StartsWith("using ", StringComparison.Ordinal) && line.EndsWith(';');
-        return isUsing || line.Length == 0;
+        return block.Code.Replace(ExampleNamespace, $"namespace {TypePrefix}{block.Hash};");
     }
 }
