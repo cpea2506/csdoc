@@ -1,0 +1,46 @@
+/* csdoc additions on top of rustdoc's own stylesheet (rustdoc-*.css).
+   Everything else (layout, fonts, themes, code colors) comes from rustdoc. */
+
+/* Label under generated examples. */
+.csdoc-generated-note {
+  font-family: "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+  font-size: 0.8125rem;
+  opacity: 0.7;
+  margin: 4px 0 16px;
+}
+.docblock .example-wrap pre[data-generated] {
+  border-left: 3px solid var(--border-color);
+}
+
+/* Attribution footer. */
+.csdoc-footer {
+  margin-top: 48px;
+  font-family: "Fira Sans", Arial, NanumBarunGothic, sans-serif;
+  font-size: 0.8125rem;
+  opacity: 0.7;
+}
+
+/* Code inside table cells never breaks mid-word; wide tables scroll instead of
+   squeezing their cells or overflowing the page. */
+.docblock table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.docblock table code {
+  white-space: nowrap;
+}
+.docblock td,
+.docblock th {
+  vertical-align: top;
+}
+.docblock td > p:only-child,
+.docblock th > p:only-child {
+  margin: 0;
+}
+
+/* Search results: wrap long paths at the <wbr> points rustdoc's break-all would split mid-word. */
+.search-results .result-name .path {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
