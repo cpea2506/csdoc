@@ -1,0 +1,411 @@
+<Type Name="List&lt;T&gt;" FullName="System.Collections.Generic.List&lt;T&gt;">
+  <TypeSignature Language="C#" Value="public class List&lt;T&gt; : System.Collections.Generic.ICollection&lt;T&gt;, System.Collections.Generic.IEnumerable&lt;T&gt;, System.Collections.Generic.IList&lt;T&gt;, System.Collections.Generic.IReadOnlyCollection&lt;T&gt;, System.Collections.Generic.IReadOnlyList&lt;T&gt;, System.Collections.IList" />
+  <TypeSignature Language="ILAsm" Value=".class public auto ansi beforefieldinit List`1&lt;T&gt; extends System.Object implements class System.Collections.Generic.ICollection`1&lt;!T&gt;, class System.Collections.Generic.IEnumerable`1&lt;!T&gt;, class System.Collections.Generic.IList`1&lt;!T&gt;, class System.Collections.Generic.IReadOnlyCollection`1&lt;!T&gt;, class System.Collections.Generic.IReadOnlyList`1&lt;!T&gt;, class System.Collections.ICollection, class System.Collections.IEnumerable, class System.Collections.IList" />
+  <TypeSignature Language="DocId" Value="T:System.Collections.Generic.List`1" />
+  <TypeSignature Language="VB.NET" Value="Public Class List(Of T)&#xA;Implements ICollection(Of T), IEnumerable(Of T), IList, IList(Of T), IReadOnlyCollection(Of T), IReadOnlyList(Of T)" />
+  <TypeSignature Language="F#" Value="type List&lt;'T&gt; = class&#xA;    interface ICollection&lt;'T&gt;&#xA;    interface seq&lt;'T&gt;&#xA;    interface IEnumerable&#xA;    interface IList&lt;'T&gt;&#xA;    interface IReadOnlyCollection&lt;'T&gt;&#xA;    interface IReadOnlyList&lt;'T&gt;&#xA;    interface ICollection&#xA;    interface IList" />
+  <TypeSignature Language="C++ CLI" Value="generic &lt;typename T&gt;&#xA;public ref class List : System::Collections::Generic::ICollection&lt;T&gt;, System::Collections::Generic::IEnumerable&lt;T&gt;, System::Collections::Generic::IList&lt;T&gt;, System::Collections::Generic::IReadOnlyCollection&lt;T&gt;, System::Collections::Generic::IReadOnlyList&lt;T&gt;, System::Collections::IList" />
+  <AssemblyInfo>
+    <AssemblyName>System.Collections</AssemblyName>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
+    <AssemblyVersion>4.0.10.0</AssemblyVersion>
+    <AssemblyVersion>4.1.0.0</AssemblyVersion>
+    <AssemblyVersion>4.1.1.0</AssemblyVersion>
+    <AssemblyVersion>4.1.2.0</AssemblyVersion>
+    <AssemblyVersion>5.0.0.0</AssemblyVersion>
+    <AssemblyVersion>6.0.0.0</AssemblyVersion>
+    <AssemblyVersion>7.0.0.0</AssemblyVersion>
+    <AssemblyVersion>8.0.0.0</AssemblyVersion>
+    <AssemblyVersion>9.0.0.0</AssemblyVersion>
+    <AssemblyVersion>10.0.0.0</AssemblyVersion>
+    <AssemblyVersion>11.0.0.0</AssemblyVersion>
+  </AssemblyInfo>
+  <AssemblyInfo>
+    <AssemblyName>mscorlib</AssemblyName>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <AssemblyVersion>2.0.5.0</AssemblyVersion>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
+  </AssemblyInfo>
+  <AssemblyInfo>
+    <AssemblyName>netstandard</AssemblyName>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
+  </AssemblyInfo>
+  <TypeForwardingChain>
+    <TypeForwarding From="netstandard" FromVersion="2.1.0.0" To="System.Collections" ToVersion="10.0.0.0" FrameworkAlternate="net-10.0" />
+    <TypeForwarding From="netstandard" FromVersion="2.1.0.0" To="System.Collections" ToVersion="11.0.0.0" FrameworkAlternate="net-11.0" />
+    <TypeForwarding From="netstandard" FromVersion="2.1.0.0" To="System.Collections" ToVersion="8.0.0.0" FrameworkAlternate="net-8.0" />
+    <TypeForwarding From="netstandard" FromVersion="2.1.0.0" To="System.Collections" ToVersion="9.0.0.0" FrameworkAlternate="net-9.0" />
+  </TypeForwardingChain>
+  <TypeParameters>
+    <TypeParameter Name="T">
+      <Attributes>
+        <Attribute>
+          <AttributeName Language="C#">[System.Runtime.CompilerServices.Nullable(2)]</AttributeName>
+          <AttributeName Language="F#">[&lt;System.Runtime.CompilerServices.Nullable(2)&gt;]</AttributeName>
+        </Attribute>
+      </Attributes>
+    </TypeParameter>
+  </TypeParameters>
+  <Base>
+    <BaseTypeName>System.Object</BaseTypeName>
+  </Base>
+  <Interfaces>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.Generic.ICollection&lt;T&gt;</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.Generic.IEnumerable&lt;T&gt;</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.Generic.IList&lt;T&gt;</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.Generic.IReadOnlyCollection&lt;T&gt;</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.Generic.IReadOnlyList&lt;T&gt;</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.ICollection</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.IEnumerable</InterfaceName>
+    </Interface>
+    <Interface FrameworkAlternate="net-9.0">
+      <InterfaceName>System.Collections.IList</InterfaceName>
+    </Interface>
+  </Interfaces>
+  <Attributes>
+    <Attribute>
+      <AttributeName Language="C#">[System.Runtime.CompilerServices.Nullable(0)]</AttributeName>
+      <AttributeName Language="F#">[&lt;System.Runtime.CompilerServices.Nullable(0)&gt;]</AttributeName>
+    </Attribute>
+  </Attributes>
+  <Docs>
+    <typeparam name="T">The type of elements in the list.</typeparam>
+    <summary>Represents a strongly typed list of objects that can be accessed by index. Provides methods to search, sort, and manipulate lists.</summary>
+    <remarks>
+      <format type="text/markdown"><![CDATA[
+
+The <xref:System.Collections.Generic.List`1> class is the generic equivalent of the <xref:System.Collections.ArrayList> class. It implements the <xref:System.Collections.Generic.IList`1> generic interface by using an array whose size is dynamically increased as required.
+
+You can add items to a <xref:System.Collections.Generic.List`1> by using the <xref:System.Collections.Generic.List`1.Add*> or <xref:System.Collections.Generic.List`1.AddRange*> methods.
+
+The <xref:System.Collections.Generic.List`1> class uses both an equality comparer and an ordering comparer.
+
+- Methods such as <xref:System.Collections.Generic.List`1.Contains*>, <xref:System.Collections.Generic.List`1.IndexOf*>, <xref:System.Collections.Generic.List`1.LastIndexOf*>, and <xref:System.Collections.Generic.Dictionary`2.Remove*> use an equality comparer for the list elements. The default equality comparer for type `T` is determined as follows. If type `T` implements the <xref:System.IEquatable`1> generic interface, then the equality comparer is the <xref:System.IEquatable`1.Equals(`0)> method of that interface; otherwise, the default equality comparer is <xref:System.Object.Equals(System.Object)?displayProperty=nameWithType>.
+
+- Methods such as <xref:System.Collections.Generic.List`1.BinarySearch*> and <xref:System.Collections.Generic.List`1.Sort*> use an ordering comparer for the list elements. The default comparer for type `T` is determined as follows. If type `T` implements the <xref:System.IComparable`1> generic interface, then the default comparer is the <xref:System.IComparable`1.CompareTo(`0)> method of that interface; otherwise, if type `T` implements the nongeneric <xref:System.IComparable> interface, then the default comparer is the <xref:System.IComparable.CompareTo(System.Object)> method of that interface. If type `T` implements neither interface, then there is no default comparer, and a comparer or comparison delegate must be provided explicitly.
+
+The <xref:System.Collections.Generic.List`1> is not guaranteed to be sorted. You must sort the <xref:System.Collections.Generic.List`1> before performing operations (such as <xref:System.Collections.Generic.List`1.BinarySearch*>) that require the <xref:System.Collections.Generic.List`1> to be sorted.
+
+Elements in this collection can be accessed using an integer index. Indexes in this collection are zero-based.
+
+<xref:System.Collections.Generic.List`1> accepts `null` as a valid value for reference types and allows duplicate elements.
+
+For an immutable version of the <xref:System.Collections.Generic.List`1> class, see <xref:System.Collections.Immutable.ImmutableList`1>.
+
+## Performance considerations
+
+In deciding whether to use the <xref:System.Collections.Generic.List`1> or <xref:System.Collections.ArrayList> class, both of which have similar functionality, remember that the <xref:System.Collections.Generic.List`1> class performs better in most cases and is type safe. If a reference type is used for type `T` of the <xref:System.Collections.Generic.List`1> class, the behavior of the two classes is identical. However, if a value type is used for type `T`, you need to consider implementation and boxing issues.
+
+If a value type is used for type `T`, the compiler generates an implementation of the <xref:System.Collections.Generic.List`1> class specifically for that value type. That means a list element of a <xref:System.Collections.Generic.List`1> object does not have to be boxed before the element can be used, and after about 500 list elements are created, the memory saved by not boxing list elements is greater than the memory used to generate the class implementation.
+
+Make certain the value type used for type `T` implements the <xref:System.IEquatable`1> generic interface. If not, methods such as <xref:System.Collections.Generic.List`1.Contains*> must call the <xref:System.Object.Equals(System.Object)?displayProperty=nameWithType> method, which boxes the affected list element. If the value type implements the <xref:System.IComparable> interface and you own the source code, also implement the <xref:System.IComparable`1> generic interface to prevent the <xref:System.Collections.Generic.List`1.BinarySearch*> and <xref:System.Collections.Generic.List`1.Sort*> methods from boxing list elements. If you do not own the source code, pass an <xref:System.Collections.Generic.IComparer`1> object to the <xref:System.Collections.Generic.List`1.BinarySearch*> and <xref:System.Collections.Generic.List`1.Sort*> methods.
+
+It's to your advantage to use the type-specific implementation of the <xref:System.Collections.Generic.List`1> class instead of using the <xref:System.Collections.ArrayList> class or writing a strongly typed wrapper collection yourself. That's because your implementation must do what .NET does for you already, and the .NET runtime can share common intermediate language code and metadata, which your implementation cannot.
+
+## F# considerations
+
+The <xref:System.Collections.Generic.List`1> class is used infrequently in F# code. Instead, [Lists](/dotnet/fsharp/language-reference/lists), which are immutable, singly-linked lists, are typically preferred. An F# `List` provides an ordered, immutable series of values, and is supported for use in functional-style development. When used from F#, the <xref:System.Collections.Generic.List`1> class is typically referred to by the `ResizeArray<'T>` type abbreviation to avoid naming conflicts with F# Lists.
+
+## Examples
+
+The following example demonstrates how to add, remove, and insert a simple business object in a <xref:System.Collections.Generic.List`1>.
+
+:::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/program.cs" id="snippet1":::
+:::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/List/Overview/module1.vb" id="snippet1":::
+:::code language="fsharp" source="~/snippets/fsharp/System.Collections.Generic/ListT/Overview/addremoveinsert.fs" id="snippet1":::
+
+The following example demonstrates several properties and methods of the <xref:System.Collections.Generic.List`1> generic class of type string. (For an example of a <xref:System.Collections.Generic.List`1> of complex types, see the <xref:System.Collections.Generic.List`1.Contains*> method.)
+
+The parameterless constructor is used to create a list of strings with the default capacity. The <xref:System.Collections.Generic.List`1.Capacity> property is displayed and then the <xref:System.Collections.Generic.List`1.Add*> method is used to add several items. The items are listed, and the <xref:System.Collections.Generic.List`1.Capacity> property is displayed again, along with the <xref:System.Collections.Generic.List`1.Count> property, to show that the capacity has been increased as needed.
+
+The <xref:System.Collections.Generic.List`1.Contains*> method is used to test for the presence of an item in the list, the <xref:System.Collections.Generic.List`1.Insert*> method is used to insert a new item in the middle of the list, and the contents of the list are displayed again.
+
+The default <xref:System.Collections.Generic.List`1.Item(System.Int32)> property (the indexer in C#) is used to retrieve an item, the <xref:System.Collections.Generic.List`1.Remove*> method is used to remove the first instance of the duplicate item added earlier, and the contents are displayed again. The <xref:System.Collections.Generic.List`1.Remove*> method always removes the first instance it encounters.
+
+The <xref:System.Collections.Generic.List`1.TrimExcess*> method is used to reduce the capacity to match the count, and the <xref:System.Collections.Generic.List`1.Capacity> and <xref:System.Collections.Generic.List`1.Count> properties are displayed. If the unused capacity had been less than 10 percent of total capacity, the list would not have been resized.
+
+Finally, the <xref:System.Collections.Generic.List`1.Clear*> method is used to remove all items from the list, and the <xref:System.Collections.Generic.List`1.Capacity> and <xref:System.Collections.Generic.List`1.Count> properties are displayed.
+
+:::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/source.cs" id="Snippet1":::
+:::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/List/Overview/source.vb" id="Snippet1":::
+:::code language="fsharp" source="~/snippets/fsharp/System.Collections.Generic/ListT/Overview/listclass.fs" id="Snippet1":::
+
+ ]]></format>
+    </remarks>
+    <threadsafe>Public static (<see langword="Shared" /> in Visual Basic) members of this type are thread safe. Any instance members are not guaranteed to be thread safe.
+
+ It is safe to perform multiple read operations on a <see cref="T:System.Collections.Generic.List`1" />, but issues can occur if the collection is modified while it's being read. To ensure thread safety, lock the collection during a read or write operation. To enable a collection to be accessed by multiple threads for reading and writing, you must implement your own synchronization. For collections with built-in synchronization, see the classes in the <see cref="N:System.Collections.Concurrent" /> namespace. For an inherently thread-safe alternative, see the <see cref="T:System.Collections.Immutable.ImmutableList`1" /> class.</threadsafe>
+    <altmember cref="T:System.Collections.IList" />
+    <altmember cref="T:System.Collections.Immutable.ImmutableList`1" />
+    <related type="Article" href="/dotnet/standard/globalization-localization/performing-culture-insensitive-string-operations-in-collections">Performing Culture-Insensitive String Operations in Collections</related>
+    <related type="Article" href="/dotnet/csharp/programming-guide/concepts/iterators">Iterators (C#)</related>
+    <related type="Article" href="/dotnet/visual-basic/programming-guide/concepts/iterators">Iterators (Visual Basic)</related>
+  </Docs>
+  <Members>
+    <Member MemberName=".ctor">
+      <MemberSignature Language="C#" Value="public List ();" />
+      <MemberSignature Language="ILAsm" Value=".method public hidebysig specialname rtspecialname instance void .ctor() cil managed" />
+      <MemberSignature Language="DocId" Value="M:System.Collections.Generic.List`1.#ctor" />
+      <MemberSignature Language="VB.NET" Value="Public Sub New ()" />
+      <MemberSignature Language="C++ CLI" Value="public:&#xA; List();" />
+      <MemberType>Constructor</MemberType>
+      <AssemblyInfo>
+        <AssemblyName>System.Collections</AssemblyName>
+        <AssemblyVersion>8.0.0.0</AssemblyVersion>
+        <AssemblyVersion>9.0.0.0</AssemblyVersion>
+        <AssemblyVersion>10.0.0.0</AssemblyVersion>
+        <AssemblyVersion>11.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>mscorlib</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.0.5.0</AssemblyVersion>
+        <AssemblyVersion>4.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>netstandard</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.1.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <Parameters />
+      <Docs>
+        <summary>Initializes a new instance of the <see cref="T:System.Collections.Generic.List`1" /> class that is empty and has the default initial capacity.</summary>
+        <remarks>
+          <format type="text/markdown"><![CDATA[
+
+## Remarks
+ The capacity of a <xref:System.Collections.Generic.List`1> is the number of elements that the <xref:System.Collections.Generic.List`1> can hold. As elements are added to a <xref:System.Collections.Generic.List`1>, the capacity is automatically increased as required by reallocating the internal array.
+
+ If the size of the collection can be estimated, using the <xref:System.Collections.Generic.List`1.%23ctor(System.Int32)> constructor and specifying the initial capacity eliminates the need to perform a number of resizing operations while adding elements to the <xref:System.Collections.Generic.List`1>.
+
+ The capacity can be decreased by calling the <xref:System.Collections.Generic.List`1.TrimExcess*> method or by setting the <xref:System.Collections.Generic.List`1.Capacity> property explicitly. Decreasing the capacity reallocates memory and copies all the elements in the <xref:System.Collections.Generic.List`1>.
+
+ This constructor is an O(1) operation.
+
+## Examples
+
+ The following example demonstrates the parameterless constructor of the <xref:System.Collections.Generic.List`1> generic class. The parameterless constructor creates a list with the default capacity, as demonstrated by displaying the <xref:System.Collections.Generic.List`1.Capacity> property.
+
+ The example adds, inserts, and removes items, showing how the capacity changes as these methods are used.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/source.cs" interactive="try-dotnet-method" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/.ctor/source1.vb" id="Snippet1":::
+
+ ]]></format>
+        </remarks>
+      </Docs>
+    </Member>
+    <Member MemberName="Add">
+      <MemberSignature Language="C#" Value="public void Add (T item);" />
+      <MemberSignature Language="ILAsm" Value=".method public hidebysig newslot virtual instance void Add(!T item) cil managed" />
+      <MemberSignature Language="DocId" Value="M:System.Collections.Generic.List`1.Add(`0)" />
+      <MemberSignature Language="VB.NET" Value="Public Sub Add (item As T)" />
+      <MemberSignature Language="F#" Value="abstract member Add : 'T -&gt; unit&#xA;override this.Add : 'T -&gt; unit" Usage="list.Add item" />
+      <MemberSignature Language="C++ CLI" Value="public:&#xA; virtual void Add(T item);" />
+      <MemberType>Method</MemberType>
+      <Implements>
+        <InterfaceMember>M:System.Collections.Generic.ICollection`1.Add(`0)</InterfaceMember>
+      </Implements>
+      <AssemblyInfo>
+        <AssemblyName>System.Collections</AssemblyName>
+        <AssemblyVersion>8.0.0.0</AssemblyVersion>
+        <AssemblyVersion>9.0.0.0</AssemblyVersion>
+        <AssemblyVersion>10.0.0.0</AssemblyVersion>
+        <AssemblyVersion>11.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>mscorlib</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.0.5.0</AssemblyVersion>
+        <AssemblyVersion>4.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>netstandard</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.1.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <ReturnValue>
+        <ReturnType>System.Void</ReturnType>
+      </ReturnValue>
+      <Parameters>
+        <Parameter Name="item" Type="T" />
+      </Parameters>
+      <Docs>
+        <param name="item">The object to be added to the end of the <see cref="T:System.Collections.Generic.List`1" />. The value can be <see langword="null" /> for reference types.</param>
+        <summary>Adds an object to the end of the <see cref="T:System.Collections.Generic.List`1" />.</summary>
+        <remarks>
+          <format type="text/markdown"><![CDATA[
+
+## Remarks
+ <xref:System.Collections.Generic.List`1> accepts `null` as a valid value for reference types and allows duplicate elements.
+
+ If <xref:System.Collections.Generic.List`1.Count*> already equals <xref:System.Collections.Generic.List`1.Capacity*>, the capacity of the <xref:System.Collections.Generic.List`1> is increased by automatically reallocating the internal array, and the existing elements are copied to the new array before the new element is added.
+
+ If <xref:System.Collections.Generic.List`1.Count*> is less than <xref:System.Collections.Generic.List`1.Capacity*>, this method is an O(1) operation. If the capacity needs to be increased to accommodate the new element, this method becomes an O(*n*) operation, where *n* is <xref:System.Collections.Generic.List`1.Count*>.
+
+## Examples
+
+ The following example demonstrates how to add, remove, and insert a simple business object in a <xref:System.Collections.Generic.List`1>.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/program.cs" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/Add/module1.vb" id="Snippet1":::
+ :::code language="fsharp" source="~/snippets/fsharp/VS_Snippets_CLR_System/system.collections.generic.list.addremoveinsert/fs/addremoveinsert.fs" id="Snippet1":::
+
+ The following example demonstrates several properties and methods of the <xref:System.Collections.Generic.List`1> generic class, including the <xref:System.Collections.Generic.List`1.Add*> method. The parameterless constructor is used to create a list of strings with a capacity of 0. The <xref:System.Collections.Generic.List`1.Capacity> property is displayed, and then the <xref:System.Collections.Generic.List`1.Add*> method is used to add several items. The items are listed, and the <xref:System.Collections.Generic.List`1.Capacity> property is displayed again, along with the <xref:System.Collections.Generic.List`1.Count> property, to show that the capacity has been increased as needed.
+
+ Other properties and methods are used to search for, insert, and remove elements from the list, and finally to clear the list.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/source.cs" interactive="try-dotnet-method" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/.ctor/source1.vb" id="Snippet1":::
+ :::code language="fsharp" source="~/snippets/fsharp/VS_Snippets_CLR/List`1_Class/fs/listclass.fs" id="Snippet1":::
+
+ ]]></format>
+        </remarks>
+        <altmember cref="M:System.Collections.Generic.List`1.AddRange(System.Collections.Generic.IEnumerable{`0})" />
+        <altmember cref="M:System.Collections.Generic.List`1.Insert(System.Int32,`0)" />
+        <altmember cref="M:System.Collections.Generic.List`1.Remove(`0)" />
+        <altmember cref="P:System.Collections.Generic.List`1.Count" />
+      </Docs>
+    </Member>
+    <Member MemberName="Clear">
+      <MemberSignature Language="C#" Value="public void Clear ();" />
+      <MemberSignature Language="ILAsm" Value=".method public hidebysig newslot virtual instance void Clear() cil managed" />
+      <MemberSignature Language="DocId" Value="M:System.Collections.Generic.List`1.Clear" />
+      <MemberSignature Language="VB.NET" Value="Public Sub Clear ()" />
+      <MemberSignature Language="F#" Value="abstract member Clear : unit -&gt; unit&#xA;override this.Clear : unit -&gt; unit" Usage="list.Clear " />
+      <MemberSignature Language="C++ CLI" Value="public:&#xA; virtual void Clear();" />
+      <MemberType>Method</MemberType>
+      <Implements>
+        <InterfaceMember>M:System.Collections.Generic.ICollection`1.Clear</InterfaceMember>
+        <InterfaceMember>M:System.Collections.IList.Clear</InterfaceMember>
+      </Implements>
+      <AssemblyInfo>
+        <AssemblyName>System.Collections</AssemblyName>
+        <AssemblyVersion>8.0.0.0</AssemblyVersion>
+        <AssemblyVersion>9.0.0.0</AssemblyVersion>
+        <AssemblyVersion>10.0.0.0</AssemblyVersion>
+        <AssemblyVersion>11.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>mscorlib</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.0.5.0</AssemblyVersion>
+        <AssemblyVersion>4.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>netstandard</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.1.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <ReturnValue>
+        <ReturnType>System.Void</ReturnType>
+      </ReturnValue>
+      <Parameters />
+      <Docs>
+        <summary>Removes all elements from the <see cref="T:System.Collections.Generic.List`1" />.</summary>
+        <remarks>
+          <format type="text/markdown"><![CDATA[
+
+## Remarks
+ <xref:System.Collections.Generic.List`1.Count*> is set to 0, and references to other objects from elements of the collection are also released.
+
+ <xref:System.Collections.Generic.List`1.Capacity*> remains unchanged. To reset the capacity of the <xref:System.Collections.Generic.List`1>, call the <xref:System.Collections.Generic.List`1.TrimExcess*> method or set the <xref:System.Collections.Generic.List`1.Capacity> property directly. Decreasing the capacity reallocates memory and copies all the elements in the <xref:System.Collections.Generic.List`1>. Trimming an empty <xref:System.Collections.Generic.List`1> sets the capacity of the <xref:System.Collections.Generic.List`1> to the default capacity.
+
+ This method is an O(*n*) operation, where *n* is <xref:System.Collections.Generic.List`1.Count*>.
+
+## Examples
+
+ The following example demonstrates the <xref:System.Collections.Generic.List`1.Clear*> method and various other properties and methods of the <xref:System.Collections.Generic.List`1> generic class. The <xref:System.Collections.Generic.List`1.Clear*> method is used at the end of the program, to remove all items from the list, and the <xref:System.Collections.Generic.List`1.Capacity*> and <xref:System.Collections.Generic.List`1.Count*> properties are then displayed.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/source.cs" interactive="try-dotnet-method" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/.ctor/source1.vb" id="Snippet1":::
+ :::code language="fsharp" source="~/snippets/fsharp/VS_Snippets_CLR/List`1_Class/fs/listclass.fs" id="Snippet1":::
+
+ ]]></format>
+        </remarks>
+        <altmember cref="M:System.Collections.Generic.List`1.TrimExcess" />
+        <altmember cref="P:System.Collections.Generic.List`1.Capacity" />
+        <altmember cref="P:System.Collections.Generic.List`1.Count" />
+      </Docs>
+    </Member>
+    <Member MemberName="Count">
+      <MemberSignature Language="C#" Value="public int Count { get; }" />
+      <MemberSignature Language="ILAsm" Value=".property instance int32 Count" />
+      <MemberSignature Language="DocId" Value="P:System.Collections.Generic.List`1.Count" />
+      <MemberSignature Language="VB.NET" Value="Public ReadOnly Property Count As Integer" />
+      <MemberSignature Language="F#" Value="member this.Count : int" Usage="System.Collections.Generic.List&lt;'T&gt;.Count" />
+      <MemberSignature Language="C++ CLI" Value="public:&#xA; property int Count { int get(); };" />
+      <MemberType>Property</MemberType>
+      <Implements>
+        <InterfaceMember>P:System.Collections.Generic.ICollection`1.Count</InterfaceMember>
+        <InterfaceMember>P:System.Collections.Generic.IReadOnlyCollection`1.Count</InterfaceMember>
+        <InterfaceMember>P:System.Collections.ICollection.Count</InterfaceMember>
+      </Implements>
+      <AssemblyInfo>
+        <AssemblyName>System.Collections</AssemblyName>
+        <AssemblyVersion>8.0.0.0</AssemblyVersion>
+        <AssemblyVersion>9.0.0.0</AssemblyVersion>
+        <AssemblyVersion>10.0.0.0</AssemblyVersion>
+        <AssemblyVersion>11.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>mscorlib</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.0.5.0</AssemblyVersion>
+        <AssemblyVersion>4.0.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <AssemblyInfo>
+        <AssemblyName>netstandard</AssemblyName>
+        <AssemblyVersion>2.0.0.0</AssemblyVersion>
+        <AssemblyVersion>2.1.0.0</AssemblyVersion>
+      </AssemblyInfo>
+      <ReturnValue>
+        <ReturnType>System.Int32</ReturnType>
+      </ReturnValue>
+      <Docs>
+        <summary>Gets the number of elements contained in the <see cref="T:System.Collections.Generic.List`1" />.</summary>
+        <value>The number of elements contained in the <see cref="T:System.Collections.Generic.List`1" />.</value>
+        <remarks>
+          <format type="text/markdown"><![CDATA[
+
+## Remarks
+ <xref:System.Collections.Generic.List`1.Capacity*> is the number of elements that the <xref:System.Collections.Generic.List`1> can store before resizing is required. <xref:System.Collections.Generic.List`1.Count*> is the number of elements that are actually in the <xref:System.Collections.Generic.List`1>.
+
+ <xref:System.Collections.Generic.List`1.Capacity*> is always greater than or equal to <xref:System.Collections.Generic.List`1.Count*>. If <xref:System.Collections.Generic.List`1.Count*> exceeds <xref:System.Collections.Generic.List`1.Capacity*> while adding elements, the capacity is increased by automatically reallocating the internal array before copying the old elements and adding the new elements.
+
+ Retrieving the value of this property is an O(1) operation.
+
+## Examples
+
+ The following example demonstrates how to check the capacity and count of a  <xref:System.Collections.Generic.List`1> that contains a simple business object, and illustrates using the <xref:System.Collections.Generic.List`1.TrimExcess*> method to remove extra capacity.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Capacity/program.cs" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/Capacity/module1.vb" id="Snippet1":::
+
+ The following example shows the value of the <xref:System.Collections.Generic.List`1.Count> property at various points in the life of a list. After the list has been created and populated and its elements displayed, the <xref:System.Collections.Generic.List`1.Capacity*> and <xref:System.Collections.Generic.List`1.Count*> properties are displayed. These properties are displayed again after the <xref:System.Collections.Generic.List`1.TrimExcess*> method has been called, and again after the contents of the list are cleared.
+
+ :::code language="csharp" source="~/snippets/csharp/System.Collections.Generic/ListT/Overview/source.cs" interactive="try-dotnet-method" id="Snippet1":::
+ :::code language="vb" source="~/snippets/visualbasic/System.Collections.Generic/ListT/.ctor/source1.vb" id="Snippet1":::
+ :::code language="fsharp" source="~/snippets/fsharp/VS_Snippets_CLR/List`1_Class/fs/listclass.fs" id="Snippet1":::
+
+ ]]></format>
+        </remarks>
+        <altmember cref="P:System.Collections.Generic.List`1.Capacity" />
+      </Docs>
+    </Member>
+  </Members>
+</Type>
