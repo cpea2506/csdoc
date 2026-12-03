@@ -89,7 +89,7 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
 
     let started = Instant::now();
     let version = format!(".NET {}", framework.trim_start_matches("net-"));
-    let source_rev = fetch::revision(repo).map_or_default(|report| format!("(api-docs {report})"));
+    let source_rev = fetch::revision(repo).unwrap_or_default();
     let assets = assets::Assets::load()?;
     println!(
         "Using rustdoc {} frontend from {}",
