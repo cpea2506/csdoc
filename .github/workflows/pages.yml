@@ -1,6 +1,6 @@
 name: Pages
 
-# Builds the site and deploys it to GitHub Pages: on every push to main, on demand,
+# Builds the site and deploys it to GitHub Pages. It runs on every push to main, on demand,
 # and when upstream.yml finds new dotnet-api-docs commits.
 #
 # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
@@ -26,28 +26,34 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out this repository
+        uses: actions/checkout@v4
 
-      # The commit the site is built from; upstream.yml compares against it.
+      # The commit the site is built from. upstream.yml compares against it.
       - name: Latest dotnet-api-docs commit
         run: echo "UPSTREAM_SHA=$(git ls-remote https://github.com/dotnet/dotnet-api-docs HEAD | cut -f1)" >> "$GITHUB_ENV"
 
-      # rust-docs provides rustdoc's frontend (CSS, fonts, main.js) that the site reuses.
-      - uses: dtolnay/rust-toolchain@stable
+      # The rust-docs component provides rustdoc's front end (CSS, fonts, main.js), which
+      # the site reuses.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rust-docs
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@v2
 
       # Record what the generated examples print (see "Example output comments" in
-      # CONTRIBUTING.md). Results are cached by block hash, so only new or changed blocks run
-      # after the first (slow) build. If any step fails, the site still builds with the
-      # data/example-outputs.jsonl committed in the repository.
-      - uses: actions/setup-dotnet@v4
+      # CONTRIBUTING.md). Results are cached by block hash, so after the first (slow) build
+      # only new or changed blocks run. If any step fails, the site is still built with the
+      # data/example-outputs.jsonl that is committed in the repository.
+      - name: Install .NET
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - uses: actions/cache@v4
+      - name: Cache example results
+        uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/csdoc-examples/results-*
           key: example-results-${{ github.run_id }}
@@ -56,9 +62,13 @@ jobs:
       - name: Record example output
         continue-on-error: true
         timeout-minutes: 90
+        env:
+          CSDOC_DUMP_EXAMPLES: ${{ runner.temp }}/blocks.jsonl
+          CSDOC_OUT: ${{ runner.temp }}/dump-site
         run: |
-          CSDOC_DUMP_EXAMPLES="$RUNNER_TEMP/blocks.jsonl" CSDOC_OUT="$RUNNER_TEMP/dump-site" cargo run --release
-          dotnet run --project tools/example-runner -c Release -- all "$RUNNER_TEMP/blocks.jsonl" --work "$RUNNER_TEMP/csdoc-examples"
+          cargo run --release
+          dotnet run --project tools/example-runner -c Release -- \
+            all "$CSDOC_DUMP_EXAMPLES" --work "$RUNNER_TEMP/csdoc-examples"
 
       - name: Build the site
         run: cargo run --release
@@ -71,11 +81,14 @@ jobs:
           touch site/.nojekyll
           cp LICENSE THIRD-PARTY-NOTICES.md site/
 
-      - uses: actions/configure-pages@v5
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
-      - id: deployment
+      - name: Deploy to GitHub Pages
+        id: deployment
         uses: actions/deploy-pages@v4

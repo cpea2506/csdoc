@@ -1,8 +1,8 @@
 name: Upstream
 
-# GitHub cannot notify this repository when dotnet/dotnet-api-docs changes, so poll it:
-# every 6 hours, rebuild the site (pages.yml) only if upstream has new commits since the
-# deployed site was built. The site records its source commit in api-docs-rev.txt.
+# GitHub cannot tell this repository when dotnet/dotnet-api-docs changes, so we ask.
+# Every 6 hours this compares the upstream commit with the one the deployed site was built
+# from (recorded in api-docs-rev.txt), and rebuilds the site (pages.yml) only if they differ.
 on:
   schedule:
     - cron: "17 */6 * * *"
