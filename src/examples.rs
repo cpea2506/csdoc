@@ -528,6 +528,14 @@ impl<'a> Gen<'a> {
                     format!("\"{format}\"")
                 } else if lname == "message" {
                     "\"Something went wrong.\"".into()
+                } else if lname.contains("searchpattern") {
+                    "\"*.txt\"".into()
+                } else if lname == "pattern" {
+                    "@\"\\d+\"".into()
+                } else if lname == "json" {
+                    "\"{\\\"name\\\":\\\"Alice\\\"}\"".into()
+                } else if lname.starts_with("host") {
+                    "\"localhost\"".into()
                 } else if lname.contains("path") || lname.contains("file") {
                     "\"example.txt\"".into()
                 } else if lname.contains("format") {
