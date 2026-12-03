@@ -41,17 +41,21 @@ pub fn check(output_dir: &Path) -> Report {
             let dir = file.parent().unwrap_or(output_dir);
             let mut n = 0;
             let mut broken = Vec::new();
+
             for href in hrefs(&html).filter(|h| is_local(h)) {
                 n += 1;
                 let path = href.split(['#', '?']).next().unwrap_or(href);
                 let path = path.replace("&amp;", "&").replace("%60", "`");
+
                 if path.is_empty() {
                     continue;
                 }
+
                 if !dir.join(&path).exists() {
                     broken.push((file.clone(), href.to_string()));
                 }
             }
+
             (n, broken)
         })
         .collect();

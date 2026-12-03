@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 pub struct EcmaType {
-    /// DocId without `T:`, e.g. `System.Collections.Generic.List`1`.
+    /// `DocId` without `T:`, e.g. ``System.Collections.Generic.List`1``.
     pub docid: String,
     pub namespace: String,
     /// Display name, e.g. `List<T>` or `Dictionary<TKey,TValue>.KeyCollection`.
@@ -24,7 +24,7 @@ pub struct EcmaType {
     pub interfaces: Vec<String>,
     pub obsolete: Option<String>,
     pub experimental: bool,
-    /// Text of its `[System.AttributeUsage(...)]`, if it declares one (attribute classes only).
+    /// Text of its `[System.AttributeUsage(...)]`, if it has one (attribute classes only).
     pub attribute_usage: Option<String>,
     /// Source text of the `<Docs>` element (re-parsed at render time).
     pub docs: String,
@@ -33,7 +33,7 @@ pub struct EcmaType {
 
 #[derive(Debug, Clone)]
 pub struct EcmaMember {
-    /// `DocId` with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
+    /// `DocId` with prefix, e.g. ``M:System.Collections.Generic.List`1.Add(`0)``.
     pub docid: String,
     pub name: String,
     pub kind: MemberKind,
@@ -75,11 +75,13 @@ fn text_of(node: Option<Node>) -> Option<String> {
 /// Pick the `<X Language="lang" Value=…>` that applies to the framework.
 fn signature(node: Node, tag: &str, lang: &str, moniker: &str) -> Option<String> {
     let mut fallback = None;
+
     for n in node
         .children()
         .filter(|n| n.has_tag_name(tag) && n.attribute("Language") == Some(lang))
     {
         let v = n.attribute("Value").map(str::to_string);
+
         if n.attribute("FrameworkAlternate").is_some() {
             if in_framework(n, moniker) {
                 return v;
@@ -88,6 +90,7 @@ fn signature(node: Node, tag: &str, lang: &str, moniker: &str) -> Option<String>
             fallback = v;
         }
     }
+
     fallback
 }
 
@@ -96,6 +99,7 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String
     let mut obsolete = None;
     let mut experimental = false;
     let mut usage = None;
+
     if let Some(attrs) = child(node, "Attributes") {
         for a in attrs
             .children()
@@ -108,6 +112,7 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String
             else {
                 continue;
             };
+
             if name.starts_with("[System.Obsolete") {
                 let msg = name
                     .split_once('"')
@@ -121,6 +126,7 @@ fn attributes(node: Node, moniker: &str) -> (Option<String>, bool, Option<String
             }
         }
     }
+
     (obsolete, experimental, usage)
 }
 
@@ -128,8 +134,8 @@ fn docs_source(text: &str, node: Node) -> String {
     child(node, "Docs").map_or_default(|d| text[d.range()].to_string())
 }
 
-/// Parse a type file. `members` is the set of member `DocIds` that exist in the framework;
-/// members not in it are dropped.
+/// Parse one type file. `members` holds the member `DocId`s that exist in the framework;
+/// any other member is dropped.
 pub fn parse_type(
     text: &str,
     moniker: &str,
@@ -167,24 +173,29 @@ pub fn parse_type(
                 .collect();
             v.sort();
             v.dedup();
+
             v
         };
-        // Some files tag every <Interface> with a single older moniker only;
-        // in that case the moniker filter would drop them all, so keep them.
+        // Some files tag every `<Interface>` with one older framework only. The filter would
+        // drop them all, so keep them in that case.
         let v = names(true);
+
         if v.is_empty() { names(false) } else { v }
     });
     let (obsolete, experimental, attribute_usage) = attributes(root, moniker);
 
     let mut out_members = Vec::new();
+
     if let Some(ms) = child(root, "Members") {
         for m in ms.children().filter(|n| n.has_tag_name("Member")) {
             let Some(mdocid) = signature(m, "MemberSignature", "DocId", moniker) else {
                 continue;
             };
+
             if !members.contains(&mdocid) {
                 continue;
             }
+
             let mname = m.attribute("MemberName").unwrap_or_default().to_string();
             let mtype = text_of(child(m, "MemberType")).unwrap_or_default();
             let kind = MemberKind::from_ecma(&mtype, &mname);
@@ -210,6 +221,7 @@ pub fn parse_type(
                             ',' if depth == 0 => return true,
                             _ => {}
                         }
+
                         false
                     })
                     .count()
@@ -230,13 +242,16 @@ pub fn parse_type(
                 })
             };
             let mut params = collect_params(true);
+
             if params.len() != expected {
-                // Same quirk as <Interfaces>: parameters tagged for older frameworks only.
+                // Same quirk as `<Interfaces>`: every parameter is tagged for older frameworks only.
                 let all = collect_params(false);
+
                 if all.len() == expected {
                     params = all;
                 }
             }
+
             let (param_names, param_types) = params.into_iter().unzip();
             let (mobs, mexp, _) = attributes(m, moniker);
             out_members.push(EcmaMember {
@@ -305,7 +320,7 @@ mod tests {
         assert_eq!(t.base.as_deref(), Some("System.Object"));
         assert!(t.signature.starts_with("public class List<T>"));
         assert!(t.docs.starts_with("<Docs>"));
-        // Only members present in the framework set survive.
+        // Only members that exist in the framework are kept.
         assert_eq!(t.members.len(), 3);
         let add = t.members.iter().find(|m| m.name == "Add").unwrap();
         assert_eq!(add.kind, MemberKind::Method);

@@ -49,21 +49,25 @@ fn main() -> Result<()> {
             t.elapsed().as_secs_f64(),
             fetch::revision(&repo).unwrap_or_default()
         );
+
         repo
     };
     build(&repo, &framework, &output_dir, ns.as_deref())?;
     report_links(&output_dir);
+
     Ok(())
 }
 
 fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> Result<()> {
     let xml = repo.join("xml");
+
     if !xml.is_dir() {
         bail!(
             "{} not found; CSDOC_REPO must be a dotnet-api-docs checkout",
             xml.display()
         );
     }
+
     let start = Instant::now();
     let fw = frameworks::Framework::load(&xml, framework)?;
     println!(
@@ -101,9 +105,11 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
         assets,
     };
     let stats = site.build()?;
+
     if let Some(n) = outputs::write_dump()? {
-        println!("Dumped {n} runnable example blocks for tools/run-examples.ps1");
+        println!("Dumped {n} runnable example blocks for tools/example-runner");
     }
+
     println!(
         "Wrote {} files + {} rustdoc assets ({:.1} MB) to {} in {:.1}s{}",
         stats.pages,
@@ -122,6 +128,7 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
         start.elapsed().as_secs_f64(),
         output_dir.join("System").join("index.html").display()
     );
+
     Ok(())
 }
 
@@ -136,6 +143,7 @@ fn report_links(output_dir: &Path) {
         t.elapsed().as_secs_f64(),
         r.broken.len()
     );
+
     for (file, href) in r.broken.iter().take(20) {
         println!(
             "  {} -> {href}",

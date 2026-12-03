@@ -6,7 +6,7 @@
 //! the full names and use them to link identifiers in the signature.
 
 use crate::aliases;
-use crate::docs::DocCtx;
+use crate::docs::DocContext;
 use crate::highlight;
 use std::collections::HashMap;
 
@@ -16,6 +16,7 @@ pub fn type_refs(text: &str) -> Vec<(String, String)> {
     let chars: Vec<char> = text.chars().collect();
     let mut output = Vec::new();
     let mut index = 0;
+
     while index < chars.len() {
         if chars[index].is_alphabetic() || chars[index] == '_' {
             parse_one(&chars, &mut index, &mut output);
@@ -23,76 +24,90 @@ pub fn type_refs(text: &str) -> Vec<(String, String)> {
             index += 1;
         }
     }
+
     output
 }
 
-/// Parse one type starting at `i`; returns its `DocId`.
-fn parse_one(chars: &[char], i: &mut usize, output: &mut Vec<(String, String)>) -> String {
+/// Parse one type starting at `position`; returns its `DocId`.
+fn parse_one(chars: &[char], position: &mut usize, output: &mut Vec<(String, String)>) -> String {
     let mut docid = String::new();
+
     loop {
-        // name segment(s): letters, digits, '_', '.', '`'
-        let start = *i;
-        while *i < chars.len()
-            && (chars[*i].is_alphanumeric() || matches!(chars[*i], '_' | '.' | '`'))
+        // Name segments: letters, digits, `_`, `.` and a backtick.
+        let start = *position;
+
+        while *position < chars.len()
+            && (chars[*position].is_alphanumeric() || matches!(chars[*position], '_' | '.' | '`'))
         {
-            *i += 1;
+            *position += 1;
         }
-        docid.extend(&chars[start..*i]);
-        // generic args
-        if *i < chars.len() && chars[*i] == '<' {
-            *i += 1;
+
+        docid.extend(&chars[start..*position]);
+        // Generic arguments.
+        if *position < chars.len() && chars[*position] == '<' {
+            *position += 1;
             let mut arity = 0;
+
             loop {
-                while *i < chars.len() && chars[*i] == ' ' {
-                    *i += 1;
+                while *position < chars.len() && chars[*position] == ' ' {
+                    *position += 1;
                 }
-                if *i >= chars.len() {
+
+                if *position >= chars.len() {
                     break;
                 }
-                if chars[*i] == '>' {
-                    *i += 1;
+
+                if chars[*position] == '>' {
+                    *position += 1;
                     break;
                 }
-                if chars[*i] == ',' {
-                    *i += 1;
+
+                if chars[*position] == ',' {
+                    *position += 1;
                     continue;
                 }
-                if chars[*i].is_alphabetic() || chars[*i] == '_' {
-                    parse_one(chars, i, output);
+
+                if chars[*position].is_alphabetic() || chars[*position] == '_' {
+                    parse_one(chars, position, output);
                     arity += 1;
                 } else {
-                    *i += 1;
+                    *position += 1;
                 }
             }
+
             if arity > 0 && !docid.contains('`') {
                 docid.push_str(&format!("`{arity}"));
             }
         }
-        // nested type continues after '+'
-        if *i < chars.len() && chars[*i] == '+' {
-            *i += 1;
+
+        // A nested type continues after `+`.
+        if *position < chars.len() && chars[*position] == '+' {
+            *position += 1;
             docid.push('.');
             continue;
         }
         break;
     }
-    // array / pointer / byref / nullable suffixes
-    while *i < chars.len() && matches!(chars[*i], '[' | ']' | '&' | '*' | '?' | ',') {
-        if chars[*i] == ',' && !(*i > 0 && chars[*i - 1] == '[') {
+
+    // Array, pointer, by-reference and nullable suffixes.
+    while *position < chars.len() && matches!(chars[*position], '[' | ']' | '&' | '*' | '?' | ',') {
+        if chars[*position] == ',' && !(*position > 0 && chars[*position - 1] == '[') {
             break;
         }
-        *i += 1;
+        *position += 1;
     }
+
     if docid.contains('.') {
         let last = docid.rsplit('.').next().unwrap_or(&docid);
         let short = last.split('`').next().unwrap_or(last).to_string();
         output.push((short, docid.clone()));
     }
+
     docid
 }
 
 /// Render a signature with keyword highlighting and links.
-pub fn render(signature: &str, full_names: &[&str], context: &DocCtx) -> String {
+pub fn render(signature: &str, full_names: &[&str], context: &DocContext) -> String {
     let mut map: HashMap<String, String> = HashMap::new();
     // Types named in `where T : System.IComparable<T>` constraints are linked too.
     let constraints: Vec<&str> = split_where(signature)
@@ -100,17 +115,21 @@ pub fn render(signature: &str, full_names: &[&str], context: &DocCtx) -> String 
         .iter()
         .filter_map(|c| c.split_once(':').map(|(_, rest)| rest))
         .collect();
+
     for full in full_names.iter().chain(constraints.iter()) {
         for (short, docid) in type_refs(full) {
             map.entry(short).or_insert(docid);
         }
     }
+
     let link = |word: &str| -> Option<(String, &'static str)> {
         // `int` links to the System.Int32 page, like on learn.microsoft.com.
         let docid = aliases::docid(word).or_else(|| map.get(word).map(String::as_str))?;
         let t = context.model.resolve(docid)?;
+
         Some((format!("{}{}", context.root, t.url), t.class))
     };
+
     highlight::csharp(&pretty(signature), &link)
 }
 
@@ -127,6 +146,7 @@ fn split_where(signature: &str) -> (&str, Vec<&str>, bool) {
     let mut depth = 0i32;
     let mut starts = Vec::new();
     let mut prev = ' ';
+
     for (i, ch) in body.char_indices() {
         match ch {
             '<' | '(' | '[' | '{' => depth += 1,
@@ -135,11 +155,13 @@ fn split_where(signature: &str) -> (&str, Vec<&str>, bool) {
             '>' | ')' | ']' | '}' => depth -= 1,
             _ => {}
         }
+
         if depth == 0 && body[i..].starts_with(" where ") {
             starts.push(i);
         }
         prev = ch;
     }
+
     let Some(&first) = starts.first() else {
         return (body, Vec::new(), semicolon);
     };
@@ -148,6 +170,7 @@ fn split_where(signature: &str) -> (&str, Vec<&str>, bool) {
         .enumerate()
         .map(|(k, &s)| body[s..starts.get(k + 1).copied().unwrap_or(body.len())].trim())
         .collect();
+
     (&body[..first], clauses, semicolon)
 }
 
@@ -156,28 +179,34 @@ fn split_where(signature: &str) -> (&str, Vec<&str>, bool) {
 fn pretty(signature: &str) -> String {
     let (head, clauses, semicolon) = split_where(signature);
     let mut output = layout_head(head);
+
     for clause in clauses {
         output.push_str("\n    ");
         output.push_str(clause);
     }
+
     if semicolon {
         output.push(';');
     }
+
     output
 }
 
 /// Break long type declarations after `:` and `,` at the top level, like rustdoc's wrapped decls.
 fn layout_head(signature: &str) -> String {
     let signature = signature.replace(" (", "(");
+
     if signature.chars().count() <= 100 {
         return signature;
     }
+
     let mut output = String::with_capacity(signature.len() + 32);
     let mut angle = 0i32;
     let mut paren = 0i32;
     let mut seen_paren = false;
     let mut after_colon = false;
     let mut chars = signature.chars().peekable();
+
     while let Some(c) = chars.next() {
         match c {
             '<' => angle += 1,
@@ -185,6 +214,7 @@ fn layout_head(signature: &str) -> String {
             '(' => {
                 paren += 1;
                 output.push(c);
+
                 if paren == 1 && angle == 0 && !seen_paren && chars.peek() != Some(&')') {
                     output.push_str("\n    ");
                 }
@@ -193,30 +223,37 @@ fn layout_head(signature: &str) -> String {
             }
             ')' => {
                 paren -= 1;
+
                 if paren == 0 && angle == 0 && !output.ends_with('(') && !output.contains("\n)") {
                     output.push('\n');
                 }
             }
             _ => {}
         }
-        // `class X : IA, IB` -> one base per line
+
+        // `class X : IA, IB` puts each base type on its own line.
         if c == ':' && angle == 0 && paren == 0 && !seen_paren && !after_colon {
             after_colon = true;
             output.truncate(output.trim_end().len());
             output.push_str("\n    :");
             continue;
         }
+
         let param_comma = c == ',' && angle == 0 && paren == 1;
         let base_comma = c == ',' && angle == 0 && paren == 0 && after_colon;
+
         if param_comma || base_comma {
             output.push_str(if base_comma { ",\n      " } else { ",\n    " });
+
             if chars.peek() == Some(&' ') {
                 chars.next();
             }
             continue;
         }
+
         output.push(c);
     }
+
     output
 }
 
@@ -244,7 +281,7 @@ mod tests {
         )));
         let refs = type_refs("System.String[]");
         assert_eq!(refs, vec![("String".into(), "System.String".into())]);
-        // bare generic parameter is not a reference
+        // A bare generic parameter is not a reference.
         assert!(type_refs("T").is_empty());
     }
 
@@ -255,12 +292,12 @@ mod tests {
         assert_eq!(head, "public static T Max<T> (T a, T b)");
         assert_eq!(clauses, vec!["where T : class", "where T : new()"]);
         assert!(semi);
-        // no clause: the signature is returned as is (without its `;`)
+        // Without a clause, the signature is returned as it is (minus the `;`).
         assert_eq!(
             split_where("public int Count { get; }"),
             ("public int Count { get; }", vec![], false)
         );
-        // arrows are not closing angle brackets, so depth stays balanced
+        // Arrows are not closing angle brackets, so the depth stays balanced.
         let (head, clauses, _) =
             split_where("public Func<int,int> F<T> (Func<T,int> f) where T : IFoo<Func<T,int>>;");
         assert_eq!(
@@ -282,7 +319,7 @@ mod tests {
             pretty("public class Pair<K,V> : IPair<K,V> where K : notnull where V : class"),
             "public class Pair<K,V> : IPair<K,V>\n    where K : notnull\n    where V : class"
         );
-        // a `:` inside a constraint must not be taken for a base-type list when the head is long
+        // A `:` inside a constraint is not a base-type list, even when the head is long.
         let long = format!(
             "public static void Wrap<T> ({}) where T : IFoo",
             ["int a"; 30].join(", ")
@@ -293,7 +330,7 @@ mod tests {
             "{output}"
         );
         assert!(output.ends_with("int a\n)\n    where T : IFoo"), "{output}");
-        // a long base-type list wraps after the head, without a trailing space, and the clause comes last
+        // A long base-type list wraps after the head (no trailing space), and the clause comes last.
         let bases = format!(
             "public interface IX<T> : {} where T : IX<T>",
             ["System.IFoo<T>"; 8].join(", ")
@@ -312,7 +349,7 @@ mod tests {
             output.lines().all(|line| line == line.trim_end()),
             "no trailing spaces: {output:?}"
         );
-        // signatures without constraints keep the old layout
+        // Signatures without constraints keep the plain layout.
         assert_eq!(
             pretty("public int Count { get; }"),
             "public int Count { get; }"

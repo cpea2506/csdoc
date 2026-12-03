@@ -1,7 +1,7 @@
-//! C# keyword aliases of BCL types: `int` is `System.Int32`.
+//! C# keyword aliases for .NET types: `int` is `System.Int32`.
 //!
-//! The mapping comes from the C# language specification, not from the API docs, and does
-//! not change. Signatures use it to link `int` to the `Int32` page, like learn.microsoft.com.
+//! The list comes from the C# language specification, not from the API docs, and never
+//! changes. Signatures use it to link `int` to the `Int32` page, as learn.microsoft.com does.
 
 const ALIASES: [(&str, &str); 17] = [
     ("bool", "System.Boolean"),

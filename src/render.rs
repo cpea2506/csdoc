@@ -7,9 +7,9 @@
 //! collapsing. csdoc only adds a small search script over its own index.
 
 use crate::assets::Assets;
-use crate::docs::{self, DocCtx, Docs};
+use crate::docs::{self, DocContext, Docs};
 use crate::ecma::{self, EcmaMember, EcmaType};
-use crate::examples::Gen;
+use crate::examples::ExampleGenerator;
 use crate::highlight::escape;
 use crate::kind::{MemberKind, TypeKind};
 use crate::model::{self, Model, NamespaceEntry, TypeEntry};
@@ -94,19 +94,23 @@ fn top_doc(html: &str) -> String {
 
 /// Stability badges for item tables (`dt`).
 fn short_badges(obsolete: bool, experimental: bool) -> String {
-    let mut s = String::new();
+    let mut html = String::new();
+
     if obsolete {
-        s.push_str("<wbr><span class=\"stab deprecated\" title=\"\">Obsolete</span>");
+        html.push_str("<wbr><span class=\"stab deprecated\" title=\"\">Obsolete</span>");
     }
+
     if experimental {
-        s.push_str("<wbr><span class=\"stab unstable\" title=\"\">Experimental</span>");
+        html.push_str("<wbr><span class=\"stab unstable\" title=\"\">Experimental</span>");
     }
-    s
+
+    html
 }
 
 /// rustdoc's `item-info` block shown under a heading or member signature.
 fn item_info(obsolete: Option<&str>, experimental: bool) -> String {
-    let mut s = String::new();
+    let mut html = String::new();
+
     if let Some(msg) = obsolete {
         let text = if msg.is_empty() {
             "Obsolete".to_string()
@@ -114,22 +118,25 @@ fn item_info(obsolete: Option<&str>, experimental: bool) -> String {
             format!("Obsolete: {}", escape(msg))
         };
         let _ = write!(
-            s,
+            html,
             "<div class=\"stab deprecated\"><span class=\"emoji\">👎</span><span>{text}</span></div>"
         );
     }
+
     if experimental {
-        s.push_str("<div class=\"stab unstable\"><span class=\"emoji\">🔬</span><span>This API is experimental.</span></div>");
+        html.push_str("<div class=\"stab unstable\"><span class=\"emoji\">🔬</span><span>This API is experimental.</span></div>");
     }
-    if s.is_empty() {
-        s
+
+    if html.is_empty() {
+        html
     } else {
-        format!("<span class=\"item-info\">{s}</span>")
+        format!("<span class=\"item-info\">{html}</span>")
     }
 }
 
 fn ul_block(class: &str, items: &[(String, String)]) -> String {
     let mut s = format!("<ul class=\"block {class}\">");
+
     for (href, label) in items {
         let _ = write!(
             s,
@@ -137,18 +144,20 @@ fn ul_block(class: &str, items: &[(String, String)]) -> String {
             t = escape(&docs::strip_tags(label))
         );
     }
+
     s.push_str("</ul>");
+
     s
 }
 
 /// `System.Collections.Generic` -> `System.<wbr>Collections.<wbr>Generic` (for narrow sidebars).
-fn wbr_path(path: &str) -> String {
+fn path_with_word_breaks(path: &str) -> String {
     escape(path).replace('.', ".<wbr>")
 }
 
 impl Site<'_> {
-    fn doc_context<'c>(&'c self, root: &'c str, heading_shift: u8) -> DocCtx<'c> {
-        DocCtx {
+    fn doc_context<'c>(&'c self, root: &'c str, heading_shift: u8) -> DocContext<'c> {
+        DocContext {
             model: self.model,
             root,
             repo: &self.repo,
@@ -158,34 +167,41 @@ impl Site<'_> {
 
     fn write(&self, rel: &str, content: &str, c: &Counter) -> Result<()> {
         let path = self.output_dir.join(rel);
+
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+
         std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
         c.pages.fetch_add(1, Ordering::Relaxed);
         c.bytes.fetch_add(content.len(), Ordering::Relaxed);
+
         Ok(())
     }
 
     pub fn build(&self) -> Result<Stats> {
-        let c = Counter {
+        let counter = Counter {
             pages: AtomicUsize::new(0),
             bytes: AtomicUsize::new(0),
             failed: AtomicUsize::new(0),
         };
         std::fs::create_dir_all(&self.output_dir)?;
         let asset_count = self.assets.copy_to(&self.output_dir)?;
-        self.write("static.files/csdoc.css", CSDOC_CSS, &c)?;
-        self.write("static.files/csdoc.js", CSDOC_JS, &c)?;
-        self.write("static.files/csdoc-search.js", SEARCH_JS, &c)?;
-        self.write("static.files/csdoc-loader.js", LOADER_JS, &c)?;
-        self.write("static.files/csdoc-logo.svg", LOGO, &c)?;
+        self.write("static.files/csdoc.css", CSDOC_CSS, &counter)?;
+        self.write("static.files/csdoc.js", CSDOC_JS, &counter)?;
+        self.write("static.files/csdoc-search.js", SEARCH_JS, &counter)?;
+        self.write("static.files/csdoc-loader.js", LOADER_JS, &counter)?;
+        self.write("static.files/csdoc-logo.svg", LOGO, &counter)?;
         self.write(
             "index.html",
             "<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=System/index.html\"><title>Redirecting</title><a href=\"System/index.html\">System</a>",
-            &c,
+            &counter,
         )?;
-        self.write("help.html", &self.sys_page("Help", "Rustdoc help", ""), &c)?;
+        self.write(
+            "help.html",
+            &self.sys_page("Help", "Rustdoc help", ""),
+            &counter,
+        )?;
         self.write(
             "settings.html",
             &self.sys_page(
@@ -196,44 +212,48 @@ impl Site<'_> {
                     self.assets.settings_js
                 ),
             ),
-            &c,
+            &counter,
         )?;
 
-        self.write("System/all.html", &self.all_items(), &c)?;
-        self.write("search.index/root.js", &self.search_index(), &c)?;
+        self.write("System/all.html", &self.all_items(), &counter)?;
+        self.write("search.index/root.js", &self.search_index(), &counter)?;
 
         self.model
             .namespaces
             .par_iter()
-            .try_for_each(|(name, ns)| -> Result<()> {
-                self.write(&ns.url, &self.namespace_page(ns), &c)?;
+            .try_for_each(|(name, namespace_entry)| -> Result<()> {
                 self.write(
-                    &format!("{}/csdoc-items.js", model::ns_dir(name)),
-                    &self.namespace_items(ns),
-                    &c,
+                    &namespace_entry.url,
+                    &self.namespace_page(namespace_entry),
+                    &counter,
+                )?;
+                self.write(
+                    &format!("{}/csdoc-items.js", model::namespace_dir(name)),
+                    &self.namespace_items(namespace_entry),
+                    &counter,
                 )
             })?;
 
         self.model
             .types
             .par_iter()
-            .for_each(|t| match self.type_page(t) {
+            .for_each(|type_entry| match self.type_page(type_entry) {
                 Ok(html) => {
-                    if let Err(e) = self.write(&t.url, &html, &c) {
-                        eprintln!("warning: {}: {e:#}", t.url);
-                        c.failed.fetch_add(1, Ordering::Relaxed);
+                    if let Err(error) = self.write(&type_entry.url, &html, &counter) {
+                        eprintln!("warning: {}: {error:#}", type_entry.url);
+                        counter.failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                Err(e) => {
-                    eprintln!("warning: {}: {e:#}", t.docid);
-                    c.failed.fetch_add(1, Ordering::Relaxed);
+                Err(error) => {
+                    eprintln!("warning: {}: {error:#}", type_entry.docid);
+                    counter.failed.fetch_add(1, Ordering::Relaxed);
                 }
             });
 
         Ok(Stats {
-            pages: c.pages.into_inner(),
-            bytes: c.bytes.into_inner(),
-            failed: c.failed.into_inner(),
+            pages: counter.pages.into_inner(),
+            bytes: counter.bytes.into_inner(),
+            failed: counter.failed.into_inner(),
             assets: asset_count,
         })
     }
@@ -243,22 +263,22 @@ impl Site<'_> {
     // -----------------------------------------------------------------------
 
     fn shell(&self, page: &Page) -> String {
-        let a = &self.assets;
+        let assets = &self.assets;
         let root = page.root;
-        let s = format!("{root}static.files/");
+        let static_dir = format!("{root}static.files/");
         let mut output = String::with_capacity(page.main.len() + page.sidebar.len() + 3000);
         let _ = write!(
             output,
-            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="csdoc (rustdoc {rv} frontend)"><meta name="description" content="{desc}"><title>{title}</title><link rel="stylesheet" href="{s}{normalize}"><link rel="stylesheet" href="{s}{css}"><link rel="stylesheet" href="{s}csdoc.css"><meta name="rustdoc-vars" data-root-path="{root}" data-static-root-path="{s}" data-current-crate="System" data-themes="" data-resource-suffix="" data-rustdoc-version="{rv}" data-channel="stable" data-search-js="csdoc-search.js" data-stringdex-js="csdoc-loader.js" data-settings-js="{settings}"><script src="{s}{storage}"></script><script defer src="{s}{main}"></script><script defer src="{s}csdoc.js"></script><noscript><link rel="stylesheet" href="{s}{noscript}"></noscript><link rel="icon" type="image/svg+xml" href="{s}csdoc-logo.svg"></head><body class="rustdoc {body}"><a class="skip-main-content" href="#main-content">Skip to main content</a><rustdoc-topbar><h2><a href="#">{topbar}</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="{root}System/index.html"><img class="rust-logo" src="{s}csdoc-logo.svg" alt="logo"></a><h2><a href="{root}System/index.html">System</a><span class="version">{version}</span></h2></div><div class="sidebar-elems">{sidebar}</div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1">{{CSDOC_MAIN}}<p class="csdoc-footer">Generated by csdoc from <a href="https://github.com/dotnet/dotnet-api-docs">dotnet/dotnet-api-docs</a> {rev}. Content © .NET Foundation and contributors (CC BY 4.0 / MIT).</p></section></div></main></body></html>"##,
-            rv = escape(&a.rustdoc_version),
+            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="csdoc (rustdoc {rv} frontend)"><meta name="description" content="{desc}"><title>{title}</title><link rel="stylesheet" href="{static_dir}{normalize}"><link rel="stylesheet" href="{static_dir}{css}"><link rel="stylesheet" href="{static_dir}csdoc.css"><meta name="rustdoc-vars" data-root-path="{root}" data-static-root-path="{static_dir}" data-current-crate="System" data-themes="" data-resource-suffix="" data-rustdoc-version="{rv}" data-channel="stable" data-search-js="csdoc-search.js" data-stringdex-js="csdoc-loader.js" data-settings-js="{settings}"><script src="{static_dir}{storage}"></script><script defer src="{static_dir}{main}"></script><script defer src="{static_dir}csdoc.js"></script><noscript><link rel="stylesheet" href="{static_dir}{noscript}"></noscript><link rel="icon" type="image/svg+xml" href="{static_dir}csdoc-logo.svg"></head><body class="rustdoc {body}"><a class="skip-main-content" href="#main-content">Skip to main content</a><rustdoc-topbar><h2><a href="#">{topbar}</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="{root}System/index.html"><img class="rust-logo" src="{static_dir}csdoc-logo.svg" alt="logo"></a><h2><a href="{root}System/index.html">System</a><span class="version">{version}</span></h2></div><div class="sidebar-elems">{sidebar}</div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1">{{CSDOC_MAIN}}<p class="csdoc-footer">Generated by csdoc from <a href="https://github.com/dotnet/dotnet-api-docs">dotnet/dotnet-api-docs</a> {rev}. Content © .NET Foundation and contributors (CC BY 4.0 / MIT).</p></section></div></main></body></html>"##,
+            rv = escape(&assets.rustdoc_version),
             desc = escape(&format!("API documentation for {}", page.title)),
             title = escape(&page.title),
-            normalize = a.normalize_css,
-            css = a.rustdoc_css,
-            settings = a.settings_js,
-            storage = a.storage_js,
-            main = a.main_js,
-            noscript = a.noscript_css,
+            normalize = assets.normalize_css,
+            css = assets.rustdoc_css,
+            settings = assets.settings_js,
+            storage = assets.storage_js,
+            main = assets.main_js,
+            noscript = assets.noscript_css,
             body = page.body_class,
             topbar = page.topbar,
             version = escape(&self.version),
@@ -271,7 +291,6 @@ impl Site<'_> {
 
     /// rustdoc's `.main-heading`: breadcrumbs, `<h1>Kind <span>Name</span>`, copy button, toolbar, sub-heading.
     fn main_heading(
-        &self,
         breadcrumbs: &str,
         kind: &str,
         name_class: &str,
@@ -300,17 +319,23 @@ impl Site<'_> {
     }
 
     /// Namespace path as linked breadcrumbs: `System.<wbr>Collections`.
-    fn breadcrumbs(&self, ns: &str, root: &str) -> String {
-        if ns.is_empty() {
+    fn breadcrumbs(&self, namespace: &str, root: &str) -> String {
+        if namespace.is_empty() {
             return String::new();
         }
-        let parts: Vec<&str> = ns.split('.').collect();
+
+        let parts: Vec<&str> = namespace.split('.').collect();
         (0..parts.len())
-            .map(|i| {
-                let full = parts[..=i].join(".");
+            .map(|end| {
+                let full = parts[..=end].join(".");
+
                 match self.model.namespaces.get(&full) {
-                    Some(n) => format!("<a href=\"{root}{}\">{}</a>", n.url, escape(parts[i])),
-                    None => escape(parts[i]),
+                    Some(target) => format!(
+                        "<a href=\"{root}{}\">{}</a>",
+                        target.url,
+                        escape(parts[end])
+                    ),
+                    None => escape(parts[end]),
                 }
             })
             .collect::<Vec<_>>()
@@ -331,59 +356,62 @@ impl Site<'_> {
         })
     }
 
-    fn item_table(&self, rows: &[(String, String)]) -> String {
+    fn item_table(rows: &[(String, String)]) -> String {
         let mut s = String::from("<dl class=\"item-table\">");
+
         for (name, desc) in rows {
             let _ = write!(s, "<dt>{name}</dt><dd>{desc}</dd>");
         }
+
         s.push_str("</dl>");
+
         s
     }
 
-    fn type_rows(&self, idxs: &[usize], root: &str, context: &DocCtx) -> Vec<(String, String)> {
+    fn type_rows(&self, idxs: &[usize], root: &str, context: &DocContext) -> Vec<(String, String)> {
         idxs.iter()
-            .map(|&i| {
-                let t = &self.model.types[i];
+            .map(|&type_index| {
+                let type_entry = &self.model.types[type_index];
                 (
                     format!(
                         "<a class=\"{}\" href=\"{root}{}\" title=\"{} {}.{}\">{}</a>{}",
-                        t.kind.rd_class(),
-                        t.url,
-                        t.kind.slug(),
-                        escape(&t.namespace),
-                        escape(&t.name),
-                        escape(&t.name),
-                        short_badges(t.obsolete, t.experimental)
+                        type_entry.kind.rustdoc_class(),
+                        type_entry.url,
+                        type_entry.kind.slug(),
+                        escape(&type_entry.namespace),
+                        escape(&type_entry.name),
+                        escape(&type_entry.name),
+                        short_badges(type_entry.obsolete, type_entry.experimental)
                     ),
-                    docs::summary_html(&t.summary, context),
+                    docs::summary_html(&type_entry.summary, context),
                 )
             })
             .collect()
     }
 
-    fn ns_rows(
+    fn namespace_rows(
         &self,
         names: &[String],
         root: &str,
         relative_to: Option<&str>,
-        context: &DocCtx,
+        context: &DocContext,
     ) -> Vec<(String, String)> {
         names
             .iter()
-            .filter_map(|n| self.model.namespaces.get(n))
-            .map(|ns| {
+            .filter_map(|namespace_name| self.model.namespaces.get(namespace_name))
+            .map(|namespace_entry| {
                 let label = relative_to
-                    .and_then(|p| ns.name.strip_prefix(p))
-                    .and_then(|s| s.strip_prefix('.'))
-                    .unwrap_or(&ns.name);
+                    .and_then(|parent| namespace_entry.name.strip_prefix(parent))
+                    .and_then(|remainder| remainder.strip_prefix('.'))
+                    .unwrap_or(&namespace_entry.name);
                 (
                     format!(
                         "<a class=\"mod\" href=\"{root}{}\" title=\"namespace {}\">{}</a>",
-                        ns.url,
-                        escape(&ns.name),
+                        namespace_entry.url,
+                        escape(&namespace_entry.name),
                         escape(label)
                     ),
-                    docs::summary_html(&summary_of_docs(&ns.docs), context),
+                    docs::summary_html(&summary_of_docs(&namespace_entry.docs), context),
                 )
             })
             .collect()
@@ -391,19 +419,19 @@ impl Site<'_> {
 
     /// The C# keyword aliases (`int`, `string`, ...) as rustdoc's "Primitive Types", each
     /// described by the summary of the type it stands for.
-    fn primitive_rows(&self, root: &str, context: &DocCtx) -> Vec<(String, String)> {
+    fn primitive_rows(&self, root: &str, context: &DocContext) -> Vec<(String, String)> {
         let mut aliases: Vec<_> = crate::aliases::all().collect();
         aliases.sort_unstable();
         aliases
             .into_iter()
             .filter_map(|(alias, docid)| {
-                let t = &self.model.types[*self.model.by_docid.get(docid)?];
+                let type_entry = &self.model.types[*self.model.by_docid.get(docid)?];
                 Some((
                     format!(
                         "<a class=\"primitive\" href=\"{root}{}\" title=\"primitive type {alias}\">{alias}</a>",
-                        t.url
+                        type_entry.url
                     ),
-                    docs::summary_html(&t.summary, context),
+                    docs::summary_html(&type_entry.summary, context),
                 ))
             })
             .collect()
@@ -413,18 +441,18 @@ impl Site<'_> {
     fn types_by_kind(&self, namespace_entry: &NamespaceEntry) -> Vec<(TypeKind, Vec<usize>)> {
         TypeKind::ALL
             .iter()
-            .map(|k| {
+            .map(|kind| {
                 (
-                    *k,
+                    *kind,
                     namespace_entry
                         .types
                         .iter()
                         .copied()
-                        .filter(|i| self.model.types[*i].kind == *k)
+                        .filter(|type_index| self.model.types[*type_index].kind == *kind)
                         .collect::<Vec<_>>(),
                 )
             })
-            .filter(|(_, v)| !v.is_empty())
+            .filter(|(_, indices)| !indices.is_empty())
             .collect()
     }
 
@@ -440,7 +468,7 @@ impl Site<'_> {
             .name
             .rsplit_once('.')
             .unwrap_or(("", &namespace_entry.name));
-        let mut main = self.main_heading(
+        let mut main = Self::main_heading(
             &self.breadcrumbs(parent_path, &root),
             "Namespace",
             "",
@@ -452,23 +480,27 @@ impl Site<'_> {
             ),
         );
         let body = add_heading_anchors(&format!("{}{}", wrap_p(&parsed.summary), parsed.remarks));
+
         if !body.trim().is_empty() {
             main.push_str(&top_doc(&body));
         }
+
         let mut items: Vec<(String, String)> = Vec::new();
         // On the System page, like rustdoc's std: Primitive Types first (the C# aliases),
         // then the namespaces, then the other top-level namespaces.
         if namespace_entry.name == "System" {
             let prims = self.primitive_rows(&root, &context);
+
             if !prims.is_empty() {
                 main.push_str(&section_header("primitives", "Primitive Types", ""));
-                main.push_str(&self.item_table(&prims));
+                main.push_str(&Self::item_table(&prims));
                 items.push(("#primitives".into(), "Primitive Types".into()));
             }
         }
+
         if !namespace_entry.children.is_empty() {
             main.push_str(&section_header("namespaces", "Namespaces", ""));
-            main.push_str(&self.item_table(&self.ns_rows(
+            main.push_str(&Self::item_table(&self.namespace_rows(
                 &namespace_entry.children,
                 &root,
                 Some(&namespace_entry.name),
@@ -476,33 +508,40 @@ impl Site<'_> {
             )));
             items.push(("#namespaces".into(), "Namespaces".into()));
         }
+
         if namespace_entry.name == "System" {
             let others: Vec<String> = self
                 .model
                 .namespaces
                 .values()
-                .filter(|n| n.parent.is_none() && n.name != "System")
-                .map(|n| n.name.clone())
+                .filter(|namespace_entry| {
+                    namespace_entry.parent.is_none() && namespace_entry.name != "System"
+                })
+                .map(|namespace_entry| namespace_entry.name.clone())
                 .collect();
+
             if !others.is_empty() {
                 main.push_str(&section_header("other-namespaces", "Other Namespaces", ""));
-                main.push_str(&self.item_table(&self.ns_rows(&others, &root, None, &context)));
+                main.push_str(&Self::item_table(
+                    &self.namespace_rows(&others, &root, None, &context),
+                ));
                 items.push(("#other-namespaces".into(), "Other Namespaces".into()));
             }
         }
+
         for (kind, idxs) in self.types_by_kind(namespace_entry) {
             main.push_str(&section_header(kind.section_id(), kind.plural(), ""));
-            main.push_str(&self.item_table(&self.type_rows(&idxs, &root, &context)));
+            main.push_str(&Self::item_table(&self.type_rows(&idxs, &root, &context)));
             items.push((format!("#{}", kind.section_id()), kind.plural().into()));
         }
 
         // Sibling namespaces ("In System.Collections").
         let (parent_label, parent_url, siblings): (String, String, Vec<String>) =
             match &namespace_entry.parent {
-                Some(p) => (
-                    p.clone(),
-                    format!("{root}{}", self.model.namespaces[p].url),
-                    self.model.namespaces[p].children.clone(),
+                Some(parent) => (
+                    parent.clone(),
+                    format!("{root}{}", self.model.namespaces[parent].url),
+                    self.model.namespaces[parent].children.clone(),
                 ),
                 None => (
                     ".NET".to_string(),
@@ -510,24 +549,25 @@ impl Site<'_> {
                     self.model
                         .namespaces
                         .values()
-                        .filter(|n| n.parent.is_none())
-                        .map(|n| n.name.clone())
+                        .filter(|namespace_entry| namespace_entry.parent.is_none())
+                        .map(|namespace_entry| namespace_entry.name.clone())
                         .collect(),
                 ),
             };
         let mut nav = format!(
             "<h2 class=\"in-crate\"><a href=\"{parent_url}\">In {}</a></h2><h3>Namespaces</h3><ul class=\"block mod\">",
-            wbr_path(&parent_label)
+            path_with_word_breaks(&parent_label)
         );
-        for s in &siblings {
-            let n = &self.model.namespaces[s];
+
+        for sibling in &siblings {
+            let sibling_entry = &self.model.namespaces[sibling];
             let label = namespace_entry
                 .parent
                 .as_deref()
-                .and_then(|p| s.strip_prefix(p))
+                .and_then(|parent| sibling.strip_prefix(parent))
                 .and_then(|x| x.strip_prefix('.'))
-                .unwrap_or(s);
-            let current = if s == &namespace_entry.name {
+                .unwrap_or(sibling);
+            let current = if sibling == &namespace_entry.name {
                 " class=\"current\""
             } else {
                 ""
@@ -535,10 +575,11 @@ impl Site<'_> {
             let _ = write!(
                 nav,
                 "<li{current}><a href=\"{root}{}\">{}</a></li>",
-                n.url,
-                wbr_path(label)
+                sibling_entry.url,
+                path_with_word_breaks(label)
             );
         }
+
         nav.push_str("</ul>");
         let sidebar = format!(
             "<section id=\"rustdoc-toc\"><h2 class=\"location\"><a href=\"#\">Namespace {}</a></h2><h3><a href=\"{}\">Namespace Items</a></h3>{}</section><div id=\"rustdoc-modnav\">{nav}</div>",
@@ -559,16 +600,21 @@ impl Site<'_> {
     /// Per-namespace item list for the sidebar of type pages (rendered by csdoc.js).
     fn namespace_items(&self, namespace_entry: &NamespaceEntry) -> String {
         let mut map = serde_json::Map::new();
+
         for (kind, idxs) in self.types_by_kind(namespace_entry) {
             let items: Vec<serde_json::Value> = idxs
                 .iter()
-                .map(|&i| {
-                    let t = &self.model.types[i];
-                    serde_json::json!([t.name, t.url.rsplit('/').next().unwrap_or(&t.url)])
+                .map(|&type_index| {
+                    let type_entry = &self.model.types[type_index];
+                    serde_json::json!([
+                        type_entry.name,
+                        type_entry.url.rsplit('/').next().unwrap_or(&type_entry.url)
+                    ])
                 })
                 .collect();
             map.insert(kind.slug().to_string(), serde_json::Value::Array(items));
         }
+
         format!("window.CSDOC_ITEMS = {};\n", serde_json::Value::Object(map))
     }
 
@@ -596,10 +642,10 @@ impl Site<'_> {
             .assembly
             .as_deref()
             .map_or_default(|a| format!("{}.dll · ", escape(a)));
-        let mut main = self.main_heading(
+        let mut main = Self::main_heading(
             &self.breadcrumbs(&type_entry.namespace, &root),
             type_entry.kind.title(),
-            type_entry.kind.rd_class(),
+            type_entry.kind.rustdoc_class(),
             &type_entry.name,
             &format!(
                 "{assembly}<a href=\"{}\">Learn</a> · <a class=\"src\" href=\"{}\">Source</a>",
@@ -612,12 +658,12 @@ impl Site<'_> {
             "<section id=\"rustdoc-toc\"><h2 class=\"location\"><a href=\"#\">{}</a></h2>{sidebar_sections}</section><div id=\"rustdoc-modnav\" data-csdoc-items=\"csdoc-items.js\" data-current=\"{}\"><h2><a href=\"index.html\">In {}</a></h2></div>",
             escape(&type_entry.name),
             escape(type_entry.url.rsplit('/').next().unwrap_or("")),
-            wbr_path(&type_entry.namespace),
+            path_with_word_breaks(&type_entry.namespace),
         );
         Ok(self.shell(&Page {
             root: &root,
             title: format!("{} in {} - .NET", type_entry.name, type_entry.namespace),
-            body_class: type_entry.kind.rd_class(),
+            body_class: type_entry.kind.rustdoc_class(),
             topbar: escape(&type_entry.name),
             sidebar,
             main,
@@ -632,9 +678,11 @@ impl Site<'_> {
 
         // Declaration
         let mut refs: Vec<&str> = Vec::new();
-        if let Some(b) = &ecma_type.base {
-            refs.push(b);
+
+        if let Some(base_type) = &ecma_type.base {
+            refs.push(base_type);
         }
+
         refs.extend(ecma_type.interfaces.iter().map(String::as_str));
         let _ = write!(
             main,
@@ -647,41 +695,51 @@ impl Site<'_> {
         ));
 
         // Description
-        let d = docs::parse_docs(&ecma_type.docs, &context);
-        let mut desc = wrap_p(&d.summary);
-        if !d.type_params.is_empty() {
+        let parsed_docs = docs::parse_docs(&ecma_type.docs, &context);
+        let mut desc = wrap_p(&parsed_docs.summary);
+
+        if !parsed_docs.type_params.is_empty() {
             desc.push_str("<h2>Type Parameters</h2><ul>");
-            for (n, h) in &d.type_params {
+
+            for (name, description) in &parsed_docs.type_params {
                 let _ = write!(
                     desc,
                     "<li><code>{}</code>: {}</li>",
-                    escape(n),
-                    strip_outer_p(h)
+                    escape(name),
+                    strip_outer_p(description)
                 );
             }
+
             desc.push_str("</ul>");
         }
-        desc.push_str(&d.remarks);
-        if !d.example.is_empty() {
-            let _ = write!(desc, "<h2>Examples</h2>{}", d.example);
+
+        desc.push_str(&parsed_docs.remarks);
+
+        if !parsed_docs.example.is_empty() {
+            let _ = write!(desc, "<h2>Examples</h2>{}", parsed_docs.example);
         }
+
         if !desc.contains("<pre")
-            && let Some(code) = Gen::new(self.model, ecma_type).type_example()
+            && let Some(code) = ExampleGenerator::new(self.model, ecma_type).type_example()
         {
             let _ = write!(desc, "<h2>Examples</h2>{}", generated_block(&code));
         }
-        if !d.see_also.is_empty() {
+
+        if !parsed_docs.see_also.is_empty() {
             let _ = write!(
                 desc,
                 "<h2>See also</h2><ul>{}</ul>",
-                d.see_also
+                parsed_docs
+                    .see_also
                     .iter()
-                    .map(|s| format!("<li>{s}</li>"))
+                    .map(|item| format!("<li>{item}</li>"))
                     .collect::<String>()
             );
         }
+
         let desc = add_heading_anchors(&desc);
         let toc = toc_from_headings(&desc);
+
         if !toc.is_empty() {
             let _ = write!(
                 sidebar,
@@ -689,66 +747,79 @@ impl Site<'_> {
                 ul_block("top-toc", &toc)
             );
         }
+
         if !desc.trim().is_empty() {
             main.push_str(&top_doc(&desc));
         }
 
         // Members
-        let mctx = self.doc_context(root, 3);
+        let member_context = self.doc_context(root, 3);
         let anchors = model::member_anchors(&ecma_type.members);
         let members: Vec<(&EcmaMember, &String)> =
             ecma_type.members.iter().zip(anchors.iter()).collect();
         let is_enum = ecma_type.kind == TypeKind::Enum;
+
         for kind in MemberKind::ALL {
             let group: Vec<&(&EcmaMember, &String)> = members
                 .iter()
-                .filter(|(m, _)| m.kind == kind && !m.is_explicit_impl())
+                .filter(|(member, _)| member.kind == kind && !member.is_explicit_impl())
                 .collect();
+
             if group.is_empty() {
                 continue;
             }
+
             let enum_variants = is_enum && kind == MemberKind::Field;
-            let (id, title) = if enum_variants {
+            let (section_id, title) = if enum_variants {
                 ("variants", "Variants")
             } else {
                 (kind.section_id(), kind.plural())
             };
             let mut links = Vec::new();
             let mut seen = std::collections::HashSet::new();
+
             if enum_variants {
-                main.push_str(&section_header(id, title, "variants"));
+                main.push_str(&section_header(section_id, title, "variants"));
                 main.push_str("<div class=\"variants\">");
-                for (m, anchor) in &group {
-                    main.push_str(&self.variant_html(m, anchor, &mctx));
-                    links.push((format!("#{anchor}"), escape(&m.name)));
+
+                for (member, anchor) in &group {
+                    main.push_str(&Self::variant_html(member, anchor, &member_context));
+                    links.push((format!("#{anchor}"), escape(&member.name)));
                 }
+
                 main.push_str("</div>");
             } else {
-                main.push_str(&section_header(id, title, ""));
+                main.push_str(&section_header(section_id, title, ""));
                 main.push_str("<div class=\"impl-items\">");
-                for (m, anchor) in &group {
-                    main.push_str(&self.member_html(m, anchor, ecma_type, &mctx));
+
+                for (member, anchor) in &group {
+                    main.push_str(&self.member_html(member, anchor, ecma_type, &member_context));
                     let label = if kind == MemberKind::Constructor {
                         model::simple_name(&ecma_type.name).to_string()
                     } else {
-                        m.name.clone()
+                        member.name.clone()
                     };
+
                     if seen.insert(label.clone()) {
                         links.push((format!("#{anchor}"), escape(&label)));
                     }
                 }
+
                 main.push_str("</div>");
             }
+
             let _ = write!(
                 sidebar,
-                "<h3><a href=\"#{id}\">{title}</a></h3>{}",
+                "<h3><a href=\"#{section_id}\">{title}</a></h3>{}",
                 ul_block(if enum_variants { "variant" } else { "method" }, &links)
             );
         }
+
         let explicit: Vec<&(&EcmaMember, &String)> = members
             .iter()
-            .filter(|(m, _)| m.is_explicit_impl())
+            .filter(|(member, _)| member.is_explicit_impl())
             .collect();
+
         if !explicit.is_empty() {
             main.push_str(&section_header(
                 "explicit-impls",
@@ -757,10 +828,12 @@ impl Site<'_> {
             ));
             main.push_str("<div class=\"impl-items\">");
             let mut links = Vec::new();
-            for (m, anchor) in &explicit {
-                main.push_str(&self.member_html(m, anchor, ecma_type, &mctx));
-                links.push((format!("#{anchor}"), escape(&m.name)));
+
+            for (member, anchor) in &explicit {
+                main.push_str(&self.member_html(member, anchor, ecma_type, &member_context));
+                links.push((format!("#{anchor}"), escape(&member.name)));
             }
+
             main.push_str("</div>");
             let _ = write!(
                 sidebar,
@@ -770,9 +843,9 @@ impl Site<'_> {
         }
 
         // Base type and interfaces, as rustdoc "impl" sections.
-        if let Some(b) = ecma_type.base.as_deref().filter(|b| {
+        if let Some(base_type) = ecma_type.base.as_deref().filter(|base_type| {
             !matches!(
-                *b,
+                *base_type,
                 "System.Object" | "System.ValueType" | "System.Enum" | "System.MulticastDelegate"
             )
         }) {
@@ -780,10 +853,11 @@ impl Site<'_> {
             let _ = write!(
                 main,
                 "<div id=\"base-type-list\"><section id=\"impl-base\" class=\"impl\"><a href=\"#impl-base\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section></div>",
-                self.type_name_link(b, &context)
+                self.type_name_link(base_type, &context)
             );
             let _ = write!(sidebar, "<h3><a href=\"#base-type\">Base Type</a></h3>");
         }
+
         if !ecma_type.interfaces.is_empty() {
             main.push_str(&section_header(
                 "trait-implementations",
@@ -792,18 +866,20 @@ impl Site<'_> {
             ));
             main.push_str("<div id=\"trait-implementations-list\">");
             let mut links = Vec::new();
-            for (i, iface) in ecma_type.interfaces.iter().enumerate() {
-                let id = format!(
+
+            for (position, iface) in ecma_type.interfaces.iter().enumerate() {
+                let impl_id = format!(
                     "impl-{}",
-                    slugify(&short_type_display(iface)).if_empty(&i.to_string())
+                    slugify(&short_type_display(iface)).if_empty(&position.to_string())
                 );
                 let _ = write!(
                     main,
-                    "<section id=\"{id}\" class=\"impl\"><a href=\"#{id}\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section>",
+                    "<section id=\"{impl_id}\" class=\"impl\"><a href=\"#{impl_id}\" class=\"anchor\">§</a><h3 class=\"code-header\">{}</h3></section>",
                     self.type_name_link(iface, &context)
                 );
-                links.push((format!("#{id}"), escape(&short_type_display(iface))));
+                links.push((format!("#{impl_id}"), escape(&short_type_display(iface))));
             }
+
             main.push_str("</div>");
             let _ = write!(
                 sidebar,
@@ -811,17 +887,19 @@ impl Site<'_> {
                 ul_block("trait-implementation", &links)
             );
         }
+
         (main, sidebar)
     }
 
     /// Link a full type name (`System.Collections.Generic.IList<T>`) to its page.
-    fn type_name_link(&self, full: &str, context: &DocCtx) -> String {
+    fn type_name_link(&self, full: &str, context: &DocContext) -> String {
         let refs = sig::type_refs(full);
         let display = escape(&short_type_display(full));
+
         match refs.last().and_then(|(_, docid)| self.model.resolve(docid)) {
-            Some(t) => format!(
+            Some(target) => format!(
                 "<a class=\"{}\" href=\"{}{}\">{display}</a>",
-                t.class, context.root, t.url
+                target.class, context.root, target.url
             ),
             None => match refs.last() {
                 Some((_, docid)) => {
@@ -832,13 +910,13 @@ impl Site<'_> {
         }
     }
 
-    fn variant_html(&self, member: &EcmaMember, anchor: &str, context: &DocCtx) -> String {
+    fn variant_html(member: &EcmaMember, anchor: &str, context: &DocContext) -> String {
         let name = match &member.value {
-            Some(v) => format!("{} = {}", escape(&member.name), escape(v)),
+            Some(value) => format!("{} = {}", escape(&member.name), escape(value)),
             None => escape(&member.name),
         };
-        let d = docs::parse_docs(&member.docs, context);
-        let body = wrap_p(&format!("{}{}", d.summary, d.remarks));
+        let parsed_docs = docs::parse_docs(&member.docs, context);
+        let body = wrap_p(&format!("{}{}", parsed_docs.summary, parsed_docs.remarks));
         let info = item_info(member.obsolete.as_deref(), member.experimental);
         let doc = if body.is_empty() {
             String::new()
@@ -855,57 +933,76 @@ impl Site<'_> {
         member: &EcmaMember,
         anchor: &str,
         ecma_type: &EcmaType,
-        context: &DocCtx,
+        context: &DocContext,
     ) -> String {
         let mut refs: Vec<&str> = member.param_types.iter().map(String::as_str).collect();
-        if let Some(r) = &member.return_type {
-            refs.push(r);
+
+        if let Some(return_type_name) = &member.return_type {
+            refs.push(return_type_name);
         }
+
         let sig_html = sig::render(&member.signature, &refs, context);
-        let d: Docs = docs::parse_docs(&member.docs, context);
-        let mut body = wrap_p(&d.summary);
+        let parsed_docs: Docs = docs::parse_docs(&member.docs, context);
+        let mut body = wrap_p(&parsed_docs.summary);
         let list = |title: &str, items: &[(String, String)], code_names: bool| -> String {
-            let items: Vec<&(String, String)> =
-                items.iter().filter(|(_, h)| !h.is_empty()).collect();
+            let items: Vec<&(String, String)> = items
+                .iter()
+                .filter(|(_, description)| !description.is_empty())
+                .collect();
+
             if items.is_empty() {
                 return String::new();
             }
-            let mut s = format!("<h5>{title}</h5><ul>");
-            for (n, h) in items {
+
+            let mut html = format!("<h5>{title}</h5><ul>");
+
+            for (parameter_name, description) in items {
                 let name = if code_names {
-                    format!("<code>{}</code>", escape(n))
+                    format!("<code>{}</code>", escape(parameter_name))
                 } else {
-                    n.clone()
+                    parameter_name.clone()
                 };
-                let _ = write!(s, "<li>{name}: {}</li>", strip_outer_p(h));
+                let _ = write!(html, "<li>{name}: {}</li>", strip_outer_p(description));
             }
-            s.push_str("</ul>");
-            s
+
+            html.push_str("</ul>");
+
+            html
         };
-        body.push_str(&list("Type Parameters", &d.type_params, true));
-        body.push_str(&list("Parameters", &d.params, true));
-        if !d.returns.is_empty() {
-            let _ = write!(body, "<h5>Returns</h5>{}", wrap_p(&d.returns));
+        body.push_str(&list("Type Parameters", &parsed_docs.type_params, true));
+        body.push_str(&list("Parameters", &parsed_docs.params, true));
+
+        if !parsed_docs.returns.is_empty() {
+            let _ = write!(body, "<h5>Returns</h5>{}", wrap_p(&parsed_docs.returns));
         }
-        if !d.value.is_empty() {
-            let _ = write!(body, "<h5>Property Value</h5>{}", wrap_p(&d.value));
+
+        if !parsed_docs.value.is_empty() {
+            let _ = write!(
+                body,
+                "<h5>Property Value</h5>{}",
+                wrap_p(&parsed_docs.value)
+            );
         }
-        body.push_str(&list("Exceptions", &d.exceptions, false));
-        body.push_str(&d.remarks);
-        if !d.example.is_empty() {
-            let _ = write!(body, "<h5>Examples</h5>{}", d.example);
+
+        body.push_str(&list("Exceptions", &parsed_docs.exceptions, false));
+        body.push_str(&parsed_docs.remarks);
+
+        if !parsed_docs.example.is_empty() {
+            let _ = write!(body, "<h5>Examples</h5>{}", parsed_docs.example);
         }
+
         if !body.contains("<pre")
-            && let Some(code) = Gen::new(self.model, ecma_type).member_example(member)
+            && let Some(code) = ExampleGenerator::new(self.model, ecma_type).member_example(member)
         {
             let _ = write!(body, "<h5>Example</h5>{}", generated_block(&code));
         }
-        for (i, (caption, code)) in Gen::new(self.model, ecma_type)
+
+        for (position, (caption, code)) in ExampleGenerator::new(self.model, ecma_type)
             .member_edge_examples(member)
             .iter()
             .enumerate()
         {
-            let title = if i == 0 {
+            let title = if position == 0 {
                 "Edge case"
             } else {
                 "Another edge case"
@@ -919,11 +1016,13 @@ impl Site<'_> {
                 )
             );
         }
+
         let info = item_info(member.obsolete.as_deref(), member.experimental);
         let header = format!(
             "<section id=\"{anchor}\" class=\"method\"><a class=\"src rightside\" href=\"{}\">Learn</a><a href=\"#{anchor}\" class=\"anchor\">§</a><h4 class=\"code-header\">{sig_html}</h4></section>",
             model::learn_url(&member.docid)
         );
+
         if body.trim().is_empty() && info.is_empty() {
             header
         } else {
@@ -943,10 +1042,10 @@ impl Site<'_> {
             "<div class=\"main-heading\"><h1>List of all items</h1><rustdoc-toolbar></rustdoc-toolbar></div>",
         );
         let mut items: Vec<(String, String)> = Vec::new();
-        let mut section = |main: &mut String, id: &str, title: &str, lis: String| {
+        let mut section = |main: &mut String, id: &str, title: &str, items_html: String| {
             let _ = write!(
                 main,
-                "<h3 id=\"{id}\">{title}</h3><ul class=\"all-items\">{lis}</ul>"
+                "<h3 id=\"{id}\">{title}</h3><ul class=\"all-items\">{items_html}</ul>"
             );
             items.push((format!("#{id}"), title.to_string()));
         };
@@ -954,22 +1053,31 @@ impl Site<'_> {
             .model
             .namespaces
             .values()
-            .map(|ns| {
+            .map(|namespace_entry| {
                 format!(
                     "<li><a href=\"{root}{}\">{}</a></li>",
-                    ns.url,
-                    escape(&ns.name)
+                    namespace_entry.url,
+                    escape(&namespace_entry.name)
                 )
             })
             .collect();
         section(&mut main, "namespaces", "Namespaces", ns_lis);
+
         for kind in TypeKind::ALL {
-            let mut types: Vec<&TypeEntry> =
-                self.model.types.iter().filter(|t| t.kind == kind).collect();
+            let mut types: Vec<&TypeEntry> = self
+                .model
+                .types
+                .iter()
+                .filter(|type_entry| type_entry.kind == kind)
+                .collect();
+
             if types.is_empty() {
                 continue;
             }
-            types.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+
+            types.sort_by(|left, right| {
+                (&left.namespace, &left.name).cmp(&(&right.namespace, &right.name))
+            });
             let lis: String = types
                 .iter()
                 .map(|t| {
@@ -983,6 +1091,7 @@ impl Site<'_> {
                 .collect();
             section(&mut main, kind.section_id(), kind.plural(), lis);
         }
+
         let sidebar = format!(
             "<section id=\"rustdoc-toc\"><h3><a href=\"#namespaces\">Namespace Items</a></h3>{}</section><div id=\"rustdoc-modnav\"></div>",
             ul_block("", &items)
@@ -1021,53 +1130,69 @@ impl Site<'_> {
                 MemberKind::Operator => 12,
             }
         }
+
         let ns_names: Vec<&String> = self.model.namespaces.keys().collect();
         let ns_index: std::collections::HashMap<&str, usize> = ns_names
             .iter()
             .enumerate()
-            .map(|(i, n)| (n.as_str(), i))
+            .map(|(position, name)| (name.as_str(), position))
             .collect();
         let context = self.doc_context("", 0);
         let mut t_rows = Vec::new();
         let mut m_rows = Vec::new();
-        for ns in self.model.namespaces.values() {
+
+        for namespace_entry in self.model.namespaces.values() {
             let desc = docs::first_sentence_text(&docs::summary_html(
-                &summary_of_docs(&ns.docs),
+                &summary_of_docs(&namespace_entry.docs),
                 &context,
             ));
             t_rows.push(serde_json::json!([
                 0,
-                ns_index[ns.name.as_str()],
-                ns.name,
-                ns.url,
+                ns_index[namespace_entry.name.as_str()],
+                namespace_entry.name,
+                namespace_entry.url,
                 desc
             ]));
         }
-        for t in &self.model.types {
-            let ti = t_rows.len();
-            let desc = docs::first_sentence_text(&docs::summary_html(&t.summary, &context));
+
+        for type_entry in &self.model.types {
+            let type_index = t_rows.len();
+            let desc =
+                docs::first_sentence_text(&docs::summary_html(&type_entry.summary, &context));
             t_rows.push(serde_json::json!([
-                type_code(t.kind),
-                ns_index.get(t.namespace.as_str()).copied().unwrap_or(0),
-                t.name,
-                t.url,
+                type_code(type_entry.kind),
+                ns_index
+                    .get(type_entry.namespace.as_str())
+                    .copied()
+                    .unwrap_or(0),
+                type_entry.name,
+                type_entry.url,
                 desc
             ]));
             let mut seen = std::collections::HashSet::new();
-            for m in &t.members {
-                if m.name.contains('.') && !m.name.starts_with('.') {
+
+            for member in &type_entry.members {
+                if member.name.contains('.') && !member.name.starts_with('.') {
                     continue; // explicit interface implementations
                 }
-                let name = if m.kind == MemberKind::Constructor {
-                    model::simple_name(&t.name).to_string()
+
+                let name = if member.kind == MemberKind::Constructor {
+                    model::simple_name(&type_entry.name).to_string()
                 } else {
-                    m.name.clone()
+                    member.name.clone()
                 };
-                if seen.insert((m.kind, name.clone())) {
-                    m_rows.push(serde_json::json!([member_code(m.kind), ti, name, m.anchor]));
+
+                if seen.insert((member.kind, name.clone())) {
+                    m_rows.push(serde_json::json!([
+                        member_code(member.kind),
+                        type_index,
+                        name,
+                        member.anchor
+                    ]));
                 }
             }
         }
+
         format!(
             "(window.rr_ || function (d) {{ window.searchIndex = d; }})({});\n",
             serde_json::json!({ "ns": ns_names, "t": t_rows, "m": m_rows })
@@ -1122,16 +1247,20 @@ fn generated_block_note(code: &str, note: &str) -> String {
 
 /// `<p>text</p>` -> `text` when the HTML is a single paragraph.
 fn strip_outer_p(html: &str) -> String {
-    let t = html.trim();
-    match t.strip_prefix("<p>").and_then(|r| r.strip_suffix("</p>")) {
+    let trimmed = html.trim();
+
+    match trimmed
+        .strip_prefix("<p>")
+        .and_then(|rest| rest.strip_suffix("</p>"))
+    {
         Some(inner) if !inner.contains("<p>") => inner.to_string(),
-        _ => t.to_string(),
+        _ => trimmed.to_string(),
     }
 }
 
 fn summary_of_docs(docs: &str) -> String {
     match (docs.find("<summary"), docs.find("</summary>")) {
-        (Some(a), Some(b)) if b > a => docs[a..b + 10].to_string(),
+        (Some(start), Some(end)) if end > start => docs[start..end + 10].to_string(),
         _ => String::new(),
     }
 }
@@ -1146,41 +1275,50 @@ fn add_heading_anchors(html: &str) -> String {
     let mut output = String::with_capacity(html.len() + 256);
     let mut rest = html;
     let mut used = std::collections::HashSet::new();
-    while let Some(i) = rest.find("<h") {
-        let after = &rest[i + 2..];
+
+    while let Some(tag_start) = rest.find("<h") {
+        let after = &rest[tag_start + 2..];
         let level = after.chars().next().filter(|ch| ('1'..='6').contains(ch));
+
         let Some(level) = level else {
-            output.push_str(&rest[..i + 2]);
+            output.push_str(&rest[..tag_start + 2]);
             rest = after;
             continue;
         };
+
         if !after[1..].starts_with('>') {
-            output.push_str(&rest[..i + 2]);
+            output.push_str(&rest[..tag_start + 2]);
             rest = after;
             continue;
         }
+
         let close = format!("</h{level}>");
+
         let Some(end) = after.find(&close) else {
-            output.push_str(&rest[..i + 2]);
+            output.push_str(&rest[..tag_start + 2]);
             rest = after;
             continue;
         };
         let inner = &after[2..end];
         let base = slugify(&docs::strip_tags(inner)).if_empty("section");
         let mut id = base.clone();
-        let mut n = 1;
+        let mut suffix = 1;
+
         while !used.insert(id.clone()) {
-            id = format!("{base}-{n}");
-            n += 1;
+            id = format!("{base}-{suffix}");
+            suffix += 1;
         }
-        output.push_str(&rest[..i]);
+
+        output.push_str(&rest[..tag_start]);
         let _ = write!(
             output,
             "<h{level} id=\"{id}\"><a class=\"doc-anchor\" href=\"#{id}\">§</a>{inner}</h{level}>"
         );
         rest = &after[end + close.len()..];
     }
+
     output.push_str(rest);
+
     output
 }
 
@@ -1188,31 +1326,38 @@ fn add_heading_anchors(html: &str) -> String {
 fn toc_from_headings(html: &str) -> Vec<(String, String)> {
     let mut output = Vec::new();
     let mut rest = html;
-    while let Some(i) = rest.find(" id=\"") {
-        let before = &rest[..i];
+
+    while let Some(attribute_start) = rest.find(" id=\"") {
+        let before = &rest[..attribute_start];
         let is_heading = before.ends_with("<h2") || before.ends_with("<h3");
-        let after = &rest[i + 5..];
-        let Some(q) = after.find('"') else { break };
-        let id = &after[..q];
+        let after = &rest[attribute_start + 5..];
+        let Some(quote_end) = after.find('"') else {
+            break;
+        };
+        let id = &after[..quote_end];
+
         if is_heading {
             let close = if before.ends_with("<h2") {
                 "</h2>"
             } else {
                 "</h3>"
             };
+
             if let Some(end) = after.find(close) {
-                let text = docs::strip_tags(&after[q + 2..end]).replace('§', "");
+                let text = docs::strip_tags(&after[quote_end + 2..end]).replace('§', "");
                 output.push((format!("#{id}"), escape(text.trim())));
             }
         }
-        rest = &after[q..];
+        rest = &after[quote_end..];
     }
+
     output
 }
 
 fn slugify(text: &str) -> String {
     let mut output = String::new();
     let mut dash = false;
+
     for ch in text.chars() {
         if ch.is_alphanumeric() {
             output.extend(ch.to_lowercase());
@@ -1222,6 +1367,7 @@ fn slugify(text: &str) -> String {
             dash = true;
         }
     }
+
     output.trim_end_matches('-').to_string()
 }
 
@@ -1234,15 +1380,18 @@ fn short_type_display(full: &str) -> String {
         output.push_str(&short);
         ident.clear();
     };
-    for c in full.chars() {
-        if c.is_alphanumeric() || c == '_' || c == '.' || c == '`' {
-            ident.push(c);
+
+    for ch in full.chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '.' || ch == '`' {
+            ident.push(ch);
         } else {
             flush(&mut ident, &mut output);
-            output.push(if c == '+' { '.' } else { c });
+            output.push(if ch == '+' { '.' } else { ch });
         }
     }
+
     flush(&mut ident, &mut output);
+
     output
 }
 

@@ -7,9 +7,9 @@ use std::path::Path;
 
 #[derive(Debug, Default)]
 pub struct FrameworkType {
-    /// Type DocId without the `T:` prefix, e.g. `System.Collections.Generic.List`1`.
+    /// Type `DocId` without the `T:` prefix, e.g. ``System.Collections.Generic.List`1``.
     pub id: String,
-    /// Member `DocIds` with prefix, e.g. `M:System.Collections.Generic.List`1.Add(`0)`.
+    /// Member `DocId`s with prefix, e.g. ``M:System.Collections.Generic.List`1.Add(`0)``.
     pub members: HashSet<String>,
 }
 
@@ -27,6 +27,7 @@ impl Framework {
             .join(format!("{moniker}.xml"));
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading framework index {}", path.display()))?;
+
         Self::parse(&text, moniker)
     }
 
@@ -36,6 +37,7 @@ impl Framework {
             moniker: moniker.to_string(),
             ..Default::default()
         };
+
         for ns in doc
             .root_element()
             .children()
@@ -43,6 +45,7 @@ impl Framework {
         {
             let ns_name = ns.attribute("Name").unwrap_or_default().to_string();
             let types = fw.namespaces.entry(ns_name).or_default();
+
             for ty in ns.children().filter(|n| n.has_tag_name("Type")) {
                 let id = ty.attribute("Id").unwrap_or_default();
                 let id = id.strip_prefix("T:").unwrap_or(id).to_string();
@@ -54,6 +57,7 @@ impl Framework {
                 types.push(FrameworkType { id, members });
             }
         }
+
         Ok(fw)
     }
 
@@ -79,6 +83,7 @@ pub fn type_file(namespace: &str, type_id: &str) -> String {
     } else {
         namespace
     };
+
     format!("{folder}/{}.xml", rel.replace('.', "+"))
 }
 

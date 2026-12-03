@@ -4,6 +4,7 @@
 
 pub fn escape(text: &str) -> String {
     let mut output = String::with_capacity(text.len() + 8);
+
     for ch in text.chars() {
         match ch {
             '&' => output.push_str("&amp;"),
@@ -13,6 +14,7 @@ pub fn escape(text: &str) -> String {
             _ => output.push(ch),
         }
     }
+
     output
 }
 
@@ -159,14 +161,17 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
         output.push_str(&escape(text));
         output.push_str("</span>");
     };
+
     while i < n {
         let ch = chars[i];
         // comments
         if ch == '/' && i + 1 < n && chars[i + 1] == '/' {
             let start = i;
+
             while i < n && chars[i] != '\n' {
                 i += 1;
             }
+
             span(
                 &mut output,
                 "comment",
@@ -174,9 +179,11 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             );
             continue;
         }
+
         if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
             let start = i;
             i += 2;
+
             while i + 1 < n && !(chars[i] == '*' && chars[i + 1] == '/') {
                 i += 1;
             }
@@ -188,6 +195,7 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             );
             continue;
         }
+
         // strings: "..", @"..", $"..", $@"..", '..'
         let str_start = if ch == '"' || ch == '\'' {
             Some(0)
@@ -202,17 +210,20 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
         } else {
             None
         };
+
         if let Some(prefix) = str_start {
             let start = i;
             let verbatim = chars[i..i + prefix].contains(&'@');
             i += prefix;
             let quote = chars[i];
             i += 1;
+
             while i < n {
                 if chars[i] == '\\' && !verbatim {
                     i += 2;
                     continue;
                 }
+
                 if chars[i] == quote {
                     if verbatim && i + 1 < n && chars[i + 1] == quote {
                         i += 2;
@@ -221,11 +232,13 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
                     i += 1;
                     break;
                 }
+
                 if chars[i] == '\n' && !verbatim {
                     break;
                 }
                 i += 1;
             }
+
             let i2 = i.min(n);
             span(
                 &mut output,
@@ -235,8 +248,10 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             i = i2;
             continue;
         }
+
         if ch.is_ascii_digit() {
             let start = i;
+
             while i < n && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '_')
             {
                 if chars[i] == '.' && !(i + 1 < n && chars[i + 1].is_ascii_digit()) {
@@ -244,6 +259,7 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
                 }
                 i += 1;
             }
+
             span(
                 &mut output,
                 "number",
@@ -251,20 +267,26 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             );
             continue;
         }
+
         if ch.is_alphabetic() || ch == '_' {
             let start = i;
+
             while i < n && (chars[i].is_alphanumeric() || chars[i] == '_') {
                 i += 1;
             }
+
             let word: String = chars[start..i].iter().collect();
             let kw = is_keyword(&word);
+
             if let Some((href, class)) = link(&word) {
                 output.push_str(&format!("<a href=\"{}\" class=\"{class}\">", escape(&href)));
+
                 if kw {
                     span(&mut output, "kw", &word);
                 } else {
                     output.push_str(&escape(&word));
                 }
+
                 output.push_str("</a>");
             } else if kw {
                 span(&mut output, "kw", &word);
@@ -273,10 +295,12 @@ pub fn csharp(code: &str, link: &dyn Fn(&str) -> Option<(String, &'static str)>)
             }
             continue;
         }
+
         let mut buf = [0u8; 4];
         output.push_str(&escape(ch.encode_utf8(&mut buf)));
         i += 1;
     }
+
     output
 }
 

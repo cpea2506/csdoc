@@ -25,6 +25,7 @@ pub fn locate() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CSDOC_RUSTDOC_STATIC") {
         return Ok(PathBuf::from(dir));
     }
+
     let output_dir = Command::new("rustc")
         .arg("--print")
         .arg("sysroot")
@@ -39,12 +40,14 @@ pub fn locate() -> Result<PathBuf> {
         .join("rust")
         .join("html")
         .join("static.files");
+
     if !dir.is_dir() {
         bail!(
             "rustdoc assets not found at {}.\nInstall them with `rustup component add rust-docs`, or set CSDOC_RUSTDOC_STATIC.",
             dir.display()
         );
     }
+
     Ok(dir)
 }
 
@@ -92,16 +95,18 @@ impl Assets {
         })
     }
 
-    /// Copy every rustdoc static file (fonts included) into `out/static.files`.
-    /// rustdoc's own search (`search-*.js`, `stringdex-*.js`) is skipped: csdoc ships
-    /// a search script that reads its own index.
+    /// Copy every rustdoc static file (fonts included) into `<output_dir>/static.files`.
+    /// rustdoc's own search files (`search-*.js`, `stringdex-*.js`) are skipped, because csdoc
+    /// ships its own search script that reads its own index.
     pub fn copy_to(&self, output_dir: &Path) -> Result<usize> {
         let dest = output_dir.join("static.files");
         std::fs::create_dir_all(&dest)?;
         let mut n = 0;
+
         for entry in std::fs::read_dir(&self.dir)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
+
             if name.starts_with("search-")
                 || name.starts_with("stringdex-")
                 || name.starts_with("scrape-examples-")
@@ -109,10 +114,12 @@ impl Assets {
             {
                 continue;
             }
+
             std::fs::copy(entry.path(), dest.join(&name))
                 .with_context(|| format!("copying {name}"))?;
             n += 1;
         }
+
         Ok(n)
     }
 }

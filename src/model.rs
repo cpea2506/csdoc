@@ -1,6 +1,6 @@
-//! Pass 1: read every type in the framework, build the namespace tree and a
-//! global link table (DocId/xref -> page URL). Pass 2 (render) re-parses each
-//! type file for its full docs, so this model stays small.
+//! Pass 1: read every type in the framework, then build the namespace tree and one
+//! link table (`DocId` or xref -> page URL). Pass 2 (render) parses each type file
+//! again for its full docs, so this model stays small.
 
 use crate::ecma::{self, EcmaMember, EcmaType};
 use crate::frameworks::{self, Framework};
@@ -34,7 +34,7 @@ pub struct TypeEntry {
     /// Path relative to the `xml/` folder.
     pub xml_rel: String,
     pub members: Vec<MemberEntry>,
-    /// Member `DocIds` that exist in the framework (re-used when rendering).
+    /// `DocId`s of the members that exist in the framework (reused when rendering).
     pub member_ids: HashSet<String>,
 }
 
@@ -70,7 +70,7 @@ pub struct Model {
 }
 
 /// `System.Collections.Generic` -> `System/Collections/Generic`.
-pub fn ns_dir(ns: &str) -> String {
+pub fn namespace_dir(ns: &str) -> String {
     if ns.is_empty() {
         "_global".into()
     } else {
@@ -86,7 +86,7 @@ pub fn type_url(ns: &str, docid: &str, kind: TypeKind) -> String {
         .unwrap_or(docid);
     format!(
         "{}/{}.{}.html",
-        ns_dir(ns),
+        namespace_dir(ns),
         kind.slug(),
         rel.replace('`', "-")
     )
@@ -104,21 +104,26 @@ fn sanitize_anchor(name: &str) -> String {
         .collect()
 }
 
-/// Stable anchors for members: `method.Add`, `method.Add-1` for the 2nd overload, …
+/// Stable anchors for members: `method.Add`, then `method.Add-1` for the second overload, and so on.
 pub fn member_anchors(members: &[EcmaMember]) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     members
         .iter()
-        .map(|m| {
-            let name = if m.kind == MemberKind::Constructor {
+        .map(|member| {
+            let name = if member.kind == MemberKind::Constructor {
                 "new".to_string()
             } else {
-                sanitize_anchor(&m.name)
+                sanitize_anchor(&member.name)
             };
-            let base = format!("{}.{}", m.kind.anchor_prefix(), name);
-            let n = seen.entry(base.clone()).or_insert(0);
-            let anchor = if *n == 0 { base } else { format!("{base}-{n}") };
-            *n += 1;
+            let base = format!("{}.{}", member.kind.anchor_prefix(), name);
+            let count = seen.entry(base.clone()).or_insert(0);
+            let anchor = if *count == 0 {
+                base
+            } else {
+                format!("{base}-{count}")
+            };
+            *count += 1;
+
             anchor
         })
         .collect()
@@ -128,9 +133,10 @@ pub fn member_anchors(members: &[EcmaMember]) -> Vec<String> {
 pub fn simple_name(name: &str) -> &str {
     let last = name.rsplit('.').next().unwrap_or(name);
     let last = if name.contains('<') {
-        // nested generic: `Dictionary<TKey,TValue>.KeyCollection` -> keep the last dotted part outside <>
+        // Nested generic: `Dictionary<TKey,TValue>.KeyCollection` keeps the last dotted part outside `<>`.
         let mut depth = 0;
         let mut start = 0;
+
         for (i, ch) in name.char_indices() {
             match ch {
                 '<' => depth += 1,
@@ -143,10 +149,11 @@ pub fn simple_name(name: &str) -> &str {
     } else {
         last
     };
+
     last.split('<').next().unwrap_or(last)
 }
 
-/// Group key for overloads: strip prefix, parameter list and `~ReturnType`.
+/// Key that groups overloads: the `DocId` without its prefix, parameter list and `~ReturnType`.
 pub fn group_key(docid: &str) -> &str {
     let s = strip_docid_prefix(docid);
     let s = s.split('(').next().unwrap_or(s);
@@ -181,54 +188,66 @@ impl Model {
         let jobs: Vec<(&String, &frameworks::FrameworkType)> = framework
             .namespaces
             .iter()
-            .filter(|(ns, _)| ns_filter.is_none_or(|f| glob_match(f, ns)))
-            .flat_map(|(ns, types)| types.iter().map(move |t| (ns, t)))
+            .filter(|(namespace_name, _)| {
+                ns_filter.is_none_or(|filter_pattern| glob_match(filter_pattern, namespace_name))
+            })
+            .flat_map(|(namespace_name, types)| {
+                types
+                    .iter()
+                    .map(move |framework_type| (namespace_name, framework_type))
+            })
             .collect();
 
         let parsed: Vec<Option<(EcmaType, String, HashSet<String>)>> = jobs
             .par_iter()
-            .map(|(ns, framework_type)| {
-                let rel = frameworks::type_file(ns, &framework_type.id);
-                let text = std::fs::read_to_string(xml_root.join(&rel)).ok()?;
-                match ecma::parse_type(&text, &framework.moniker, ns, &framework_type.members) {
-                    Ok(t) => Some((t, rel, framework_type.members.clone())),
-                    Err(e) => {
-                        eprintln!("warning: {rel}: {e:#}");
+            .map(|(namespace_name, framework_type)| {
+                let relative_path = frameworks::type_file(namespace_name, &framework_type.id);
+                let text = std::fs::read_to_string(xml_root.join(&relative_path)).ok()?;
+
+                match ecma::parse_type(
+                    &text,
+                    &framework.moniker,
+                    namespace_name,
+                    &framework_type.members,
+                ) {
+                    Ok(ecma_type) => {
+                        Some((ecma_type, relative_path, framework_type.members.clone()))
+                    }
+                    Err(error) => {
+                        eprintln!("warning: {relative_path}: {error:#}");
                         None
                     }
                 }
             })
             .collect();
 
-        let missing_files = parsed.iter().filter(|p| p.is_none()).count();
+        let missing_files = parsed.iter().filter(|entry| entry.is_none()).count();
         let mut types = Vec::new();
         let mut namespaces: BTreeMap<String, NamespaceEntry> = BTreeMap::new();
         let mut links = HashMap::new();
         let mut by_docid = HashMap::new();
 
-        for (ns, _) in framework
-            .namespaces
-            .iter()
-            .filter(|(ns, _)| ns_filter.is_none_or(|f| glob_match(f, ns)))
-        {
-            let docs = std::fs::read_to_string(xml_root.join(format!("ns-{ns}.xml")))
+        for (namespace_name, _) in framework.namespaces.iter().filter(|(namespace_name, _)| {
+            ns_filter.is_none_or(|filter_pattern| glob_match(filter_pattern, namespace_name))
+        }) {
+            let docs = std::fs::read_to_string(xml_root.join(format!("ns-{namespace_name}.xml")))
                 .ok()
-                .and_then(|t| ecma::parse_namespace_docs(&t).ok())
+                .and_then(|xml| ecma::parse_namespace_docs(&xml).ok())
                 .unwrap_or_default();
-            let url = format!("{}/index.html", ns_dir(ns));
+            let url = format!("{}/index.html", namespace_dir(namespace_name));
             links.insert(
-                ns.clone(),
+                namespace_name.clone(),
                 LinkTarget {
                     url: url.clone(),
-                    short: ns.clone(),
-                    qualified: ns.clone(),
+                    short: namespace_name.clone(),
+                    qualified: namespace_name.clone(),
                     class: "mod",
                 },
             );
             namespaces.insert(
-                ns.clone(),
+                namespace_name.clone(),
                 NamespaceEntry {
-                    name: ns.clone(),
+                    name: namespace_name.clone(),
                     url,
                     docs,
                     ..Default::default()
@@ -236,92 +255,102 @@ impl Model {
             );
         }
 
-        for (t, rel, member_ids) in parsed.into_iter().flatten() {
-            let idx = types.len();
-            let url = type_url(&t.namespace, &t.docid, t.kind);
-            let anchors = member_anchors(&t.members);
+        for (ecma_type, relative_path, member_ids) in parsed.into_iter().flatten() {
+            let type_index = types.len();
+            let url = type_url(&ecma_type.namespace, &ecma_type.docid, ecma_type.kind);
+            let anchors = member_anchors(&ecma_type.members);
             // Nested types are written `Outer+Inner` in ECMA names; C# writes `Outer.Inner`.
-            let display = t.name.replace('+', ".");
+            let display = ecma_type.name.replace('+', ".");
             let type_simple = simple_name(&display).to_string();
             links.insert(
-                t.docid.clone(),
+                ecma_type.docid.clone(),
                 LinkTarget {
                     url: url.clone(),
                     short: display.clone(),
                     qualified: display.clone(),
-                    class: t.kind.rd_class(),
+                    class: ecma_type.kind.rustdoc_class(),
                 },
             );
-            let mut members = Vec::with_capacity(t.members.len());
-            for (m, anchor) in t.members.iter().zip(anchors) {
-                let short = if m.kind == MemberKind::Constructor {
+            let mut members = Vec::with_capacity(ecma_type.members.len());
+
+            for (member, anchor) in ecma_type.members.iter().zip(anchors) {
+                let short = if member.kind == MemberKind::Constructor {
                     type_simple.clone()
                 } else {
-                    m.name.clone()
+                    member.name.clone()
                 };
                 let target = LinkTarget {
                     url: format!("{url}#{anchor}"),
                     qualified: format!("{display}.{short}"),
                     short,
-                    class: member_class(m.kind),
+                    class: member_class(member.kind),
                 };
                 links
-                    .entry(group_key(&m.docid).to_string())
+                    .entry(group_key(&member.docid).to_string())
                     .or_insert_with(|| target.clone());
-                links.insert(strip_docid_prefix(&m.docid).to_string(), target);
+                links.insert(strip_docid_prefix(&member.docid).to_string(), target);
                 members.push(MemberEntry {
-                    name: m.name.clone(),
-                    kind: m.kind,
+                    name: member.name.clone(),
+                    kind: member.kind,
                     anchor,
                 });
             }
-            by_docid.insert(t.docid.clone(), idx);
+
+            by_docid.insert(ecma_type.docid.clone(), type_index);
             namespaces
-                .entry(t.namespace.clone())
+                .entry(ecma_type.namespace.clone())
                 .or_default()
                 .types
-                .push(idx);
+                .push(type_index);
             types.push(TypeEntry {
-                summary: summary_source(&t.docs),
-                docid: t.docid,
-                namespace: t.namespace,
+                summary: summary_source(&ecma_type.docs),
+                docid: ecma_type.docid,
+                namespace: ecma_type.namespace,
                 name: display,
-                kind: t.kind,
-                base: t.base,
+                kind: ecma_type.kind,
+                base: ecma_type.base,
                 url,
-                obsolete: t.obsolete.is_some(),
-                experimental: t.experimental,
-                xml_rel: rel,
+                obsolete: ecma_type.obsolete.is_some(),
+                experimental: ecma_type.experimental,
+                xml_rel: relative_path,
                 members,
                 member_ids,
             });
         }
 
-        // Sort types inside namespaces by name.
-        for ns in namespaces.values_mut() {
-            ns.types.sort_by(|a, b| {
-                types[*a]
+        // Sort the types of each namespace by name.
+        for namespace_entry in namespaces.values_mut() {
+            namespace_entry.types.sort_by(|left, right| {
+                types[*left]
                     .name
                     .to_lowercase()
-                    .cmp(&types[*b].name.to_lowercase())
+                    .cmp(&types[*right].name.to_lowercase())
             });
         }
 
-        // Parent = longest existing namespace that is a dotted prefix.
+        // The parent is the longest existing namespace that is a dotted prefix.
         let names: Vec<String> = namespaces.keys().cloned().collect();
+
         for name in &names {
             let mut parent = None;
-            let mut cur = name.as_str();
-            while let Some((p, _)) = cur.rsplit_once('.') {
-                if namespaces.contains_key(p) {
-                    parent = Some(p.to_string());
+            let mut current = name.as_str();
+
+            while let Some((ancestor, _)) = current.rsplit_once('.') {
+                if namespaces.contains_key(ancestor) {
+                    parent = Some(ancestor.to_string());
                     break;
                 }
-                cur = p;
+                current = ancestor;
             }
-            if let Some(p) = &parent {
-                namespaces.get_mut(p).unwrap().children.push(name.clone());
+
+            if let Some(ancestor) = &parent {
+                namespaces
+                    .get_mut(ancestor)
+                    .unwrap()
+                    .children
+                    .push(name.clone());
             }
+
             namespaces.get_mut(name).unwrap().parent = parent;
         }
 
@@ -340,42 +369,52 @@ impl Model {
     pub fn resolve(&self, cref: &str) -> Option<&LinkTarget> {
         let key = normalize_xref(cref);
         let key = key.as_str();
-        if let Some(t) = self.links.get(key) {
-            return Some(t);
+
+        if let Some(target) = self.links.get(key) {
+            return Some(target);
         }
+
         let trimmed = key.trim_end_matches('*');
-        if let Some(t) = self.links.get(trimmed) {
-            return Some(t);
+
+        if let Some(target) = self.links.get(trimmed) {
+            return Some(target);
         }
+
         self.links.get(group_key(trimmed))
     }
 
     pub fn member_count(&self) -> usize {
-        self.types.iter().map(|t| t.members.len()).sum()
+        self.types
+            .iter()
+            .map(|type_entry| type_entry.members.len())
+            .sum()
     }
 }
 
 /// Decode `%60`-style escapes, drop `?displayProperty=…` and the `T:` prefix.
-pub fn normalize_xref(s: &str) -> String {
-    let s = s.split('?').next().unwrap_or(s).trim();
-    let s = strip_docid_prefix(s);
-    let bytes = s.as_bytes();
+pub fn normalize_xref(xref: &str) -> String {
+    let xref = xref.split('?').next().unwrap_or(xref).trim();
+    let xref = strip_docid_prefix(xref);
+    let bytes = xref.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
+
     while index < bytes.len() {
         if bytes[index] == b'%'
             && index + 2 < bytes.len()
-            && let Some(v) = std::str::from_utf8(&bytes[index + 1..index + 3])
+            && let Some(decoded) = std::str::from_utf8(&bytes[index + 1..index + 3])
                 .ok()
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
         {
-            output.push(v);
+            output.push(decoded);
             index += 3;
             continue;
         }
+
         output.push(bytes[index]);
         index += 1;
     }
+
     String::from_utf8_lossy(&output).into_owned()
 }
 
@@ -389,10 +428,11 @@ pub fn learn_url(uid: &str) -> String {
         .replace('`', "-")
         .replace("#ctor", "-ctor")
         .replace('#', "-");
+
     format!("https://learn.microsoft.com/dotnet/api/{slug}")
 }
 
-/// Very small glob: only a trailing `*` is supported (`System.Collections*`).
+/// Minimal glob: only a trailing `*` works (`System.Collections*`).
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => text.starts_with(prefix),

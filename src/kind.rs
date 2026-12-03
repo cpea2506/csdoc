@@ -24,15 +24,18 @@ impl TypeKind {
     pub fn from_signature(sig: &str, base: Option<&str>) -> TypeKind {
         // Drop leading attributes like `[System.Flags]`.
         let mut s = sig.trim_start();
+
         while s.starts_with('[') {
             match s.find(']') {
                 Some(i) => s = s[i + 1..].trim_start(),
                 None => break,
             }
         }
+
         let head = s.split(['<', ':', '(']).next().unwrap_or(s);
         let words: Vec<&str> = head.split_whitespace().collect();
         let has = |w: &str| words.contains(&w);
+
         if has("interface") {
             TypeKind::Interface
         } else if has("enum") {
@@ -59,7 +62,7 @@ impl TypeKind {
 
     /// rustdoc's CSS class for this kind (drives link and heading colors in its themes):
     /// classes and structs are `struct`, interfaces `trait`, delegates `type`.
-    pub fn rd_class(self) -> &'static str {
+    pub fn rustdoc_class(self) -> &'static str {
         match self {
             TypeKind::Class | TypeKind::Struct | TypeKind::Record => "struct",
             TypeKind::Interface => "trait",

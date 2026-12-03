@@ -16,6 +16,7 @@ pub fn cache_dir() -> PathBuf {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
+
     home.join(".cache").join("csdoc")
 }
 
@@ -27,9 +28,11 @@ fn run(cmd: &mut Command) -> Result<()> {
     let shown = format!("{cmd:?}");
     eprintln!("  $ {shown}");
     let status = cmd.status().with_context(|| format!("running {shown}"))?;
+
     if !status.success() {
         bail!("command failed ({status}): {shown}");
     }
+
     Ok(())
 }
 
@@ -57,11 +60,14 @@ pub fn fetch(repo: &Path) -> Result<()> {
             .arg("-C")
             .arg(repo)
             .args(["reset", "--hard", "FETCH_HEAD"]))?;
+
         return Ok(());
     }
+
     if let Some(parent) = repo.parent() {
         std::fs::create_dir_all(parent)?;
     }
+
     if has_git() {
         eprintln!(
             "Cloning {REPO_URL} (sparse: xml/, snippets/csharp/) into {}",
@@ -82,8 +88,10 @@ pub fn fetch(repo: &Path) -> Result<()> {
             .arg(repo)
             .args(["sparse-checkout", "set"])
             .args(SPARSE_PATHS))?;
+
         return Ok(());
     }
+
     eprintln!("git not found; downloading the zip archive with curl instead (large download)");
     let parent = repo.parent().context("repo dir has no parent")?;
     let zip = parent.join("dotnet-api-docs-main.zip");
@@ -104,6 +112,7 @@ pub fn fetch(repo: &Path) -> Result<()> {
     std::fs::rename(parent.join("dotnet-api-docs-main"), repo)
         .context("renaming extracted folder")?;
     std::fs::remove_file(&zip).ok();
+
     Ok(())
 }
 

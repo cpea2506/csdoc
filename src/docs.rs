@@ -10,7 +10,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use roxmltree::Node;
 use std::path::Path;
 
-pub struct DocCtx<'a> {
+pub struct DocContext<'a> {
     pub model: &'a Model,
     /// Relative prefix from the current page to the output root, e.g. `../../`.
     pub root: &'a str,
@@ -38,59 +38,74 @@ fn is_placeholder(html: &str) -> bool {
     t.is_empty() || t == "To be added." || t == "<p>To be added.</p>"
 }
 
-pub fn parse_docs(source: &str, context: &DocCtx) -> Docs {
-    let mut d = Docs::default();
+pub fn parse_docs(source: &str, context: &DocContext) -> Docs {
+    let mut parsed = Docs::default();
+
     if source.is_empty() {
-        return d;
+        return parsed;
     }
+
     let Ok(doc) = roxmltree::Document::parse(source) else {
-        return d;
+        return parsed;
     };
-    for n in doc
+
+    for node in doc
         .root_element()
         .children()
         .filter(roxmltree::Node::is_element)
     {
         let html = || {
-            let h = children_html(n, context);
-            if is_placeholder(&h) { String::new() } else { h }
+            let rendered = children_html(node, context);
+
+            if is_placeholder(&rendered) {
+                String::new()
+            } else {
+                rendered
+            }
         };
-        match n.tag_name().name() {
-            "summary" => d.summary = html(),
-            "remarks" => d.remarks = html(),
-            "example" => d.example = html(),
-            "returns" => d.returns = html(),
-            "value" => d.value = html(),
-            "param" => d
-                .params
-                .push((n.attribute("name").unwrap_or_default().to_string(), html())),
-            "typeparam" => d
-                .type_params
-                .push((n.attribute("name").unwrap_or_default().to_string(), html())),
+
+        match node.tag_name().name() {
+            "summary" => parsed.summary = html(),
+            "remarks" => parsed.remarks = html(),
+            "example" => parsed.example = html(),
+            "returns" => parsed.returns = html(),
+            "value" => parsed.value = html(),
+            "param" => parsed.params.push((
+                node.attribute("name").unwrap_or_default().to_string(),
+                html(),
+            )),
+            "typeparam" => parsed.type_params.push((
+                node.attribute("name").unwrap_or_default().to_string(),
+                html(),
+            )),
             "exception" => {
-                let cref = n.attribute("cref").unwrap_or_default();
-                d.exceptions
+                let cref = node.attribute("cref").unwrap_or_default();
+                parsed
+                    .exceptions
                     .push((link_html(cref, None, false, context), html()));
             }
             "altmember" | "seealso" => {
-                if let Some(cref) = n.attribute("cref") {
-                    d.see_also.push(link_html(cref, None, true, context));
+                if let Some(cref) = node.attribute("cref") {
+                    parsed.see_also.push(link_html(cref, None, true, context));
                 }
             }
             _ => {}
         }
     }
-    d
+
+    parsed
 }
 
 /// Render only a `<summary>…</summary>` source fragment (used on listing pages).
-pub fn summary_html(source: &str, context: &DocCtx) -> String {
+pub fn summary_html(source: &str, context: &DocContext) -> String {
     if source.is_empty() {
         return String::new();
     }
+
     match roxmltree::Document::parse(source) {
         Ok(doc) => {
             let h = children_html(doc.root_element(), context);
+
             if is_placeholder(&h) { String::new() } else { h }
         }
         Err(_) => String::new(),
@@ -101,6 +116,7 @@ pub fn summary_html(source: &str, context: &DocCtx) -> String {
 pub fn first_sentence_text(html: &str) -> String {
     let text = strip_tags(html);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+
     match text.find(". ") {
         Some(i) if i < 300 => text[..=i].to_string(),
         _ if text.chars().count() > 300 => text.chars().take(297).collect::<String>() + "…",
@@ -111,6 +127,7 @@ pub fn first_sentence_text(html: &str) -> String {
 pub fn strip_tags(html: &str) -> String {
     let mut output = String::with_capacity(html.len());
     let mut in_tag = false;
+
     for ch in html.chars() {
         match ch {
             '<' => in_tag = true,
@@ -127,10 +144,16 @@ pub fn strip_tags(html: &str) -> String {
 }
 
 /// Link to a cref / uid. Unknown targets go to learn.microsoft.com.
-pub fn link_html(cref: &str, text: Option<&str>, name_with_type: bool, context: &DocCtx) -> String {
+pub fn link_html(
+    cref: &str,
+    text: Option<&str>,
+    name_with_type: bool,
+    context: &DocContext,
+) -> String {
     if cref.is_empty() {
         return text.map_or_default(escape);
     }
+
     let (href, class, display) = match context.model.resolve(cref) {
         Some(t) => {
             let display = if name_with_type {
@@ -164,11 +187,12 @@ pub fn fallback_display(cref: &str, name_with_type: bool) -> String {
     let key = key.trim_end_matches('*');
     let key = key.split('(').next().unwrap_or(key);
     let parts: Vec<&str> = key.split('.').collect();
-    let clean = |s: &str| {
-        let s = s.split('`').next().unwrap_or(s);
-        s.replace("#ctor", "")
+    let clean = |segment: &str| {
+        let segment = segment.split('`').next().unwrap_or(segment);
+        segment.replace("#ctor", "")
     };
-    let last = parts.last().map_or_default(|s| clean(s));
+    let last = parts.last().map_or_default(|segment| clean(segment));
+
     if name_with_type && parts.len() >= 2 {
         format!("{}.{}", clean(parts[parts.len() - 2]), last)
     } else if last.is_empty() && parts.len() >= 2 {
@@ -212,13 +236,15 @@ fn has_inline_markdown(text: &str) -> bool {
 /// Microsoft's XML sometimes holds markdown outside `<format type="text/markdown">`:
 /// whole remarks with `## Remarks` headings and fences, or inline `**bold**` and
 /// `` `code` ``. Those are rendered as markdown; everything else is escaped text.
-fn text_html(text: &str, context: &DocCtx) -> String {
+fn text_html(text: &str, context: &DocContext) -> String {
     if has_block_markdown(text) {
         return markdown(text, context);
     }
+
     if !has_inline_markdown(text) {
         return escape(text);
     }
+
     // Inline only: collapse whitespace (XML indentation must not become a code block),
     // keep one leading/trailing space so the text still joins its neighbours.
     let lead = if text.starts_with(char::is_whitespace) {
@@ -240,6 +266,7 @@ fn text_html(text: &str, context: &DocCtx) -> String {
         .strip_prefix("<p>")
         .and_then(|r| r.strip_suffix("</p>"))
         .unwrap_or(t);
+
     format!("{lead}{inner}{trail}")
 }
 
@@ -247,14 +274,17 @@ fn text_html(text: &str, context: &DocCtx) -> String {
 fn escape_md_text(text: &str) -> String {
     let mut output = String::with_capacity(text.len() + 16);
     let mut rest = text;
-    while let Some(i) = rest.find("<xref:") {
-        output.push_str(&escape_text_only(&rest[..i]));
-        let after = &rest[i..];
-        let end = after.find('>').map_or(after.len(), |j| j + 1);
+
+    while let Some(start) = rest.find("<xref:") {
+        output.push_str(&escape_text_only(&rest[..start]));
+        let after = &rest[start..];
+        let end = after.find('>').map_or(after.len(), |tag_end| tag_end + 1);
         output.push_str(&after[..end]);
         rest = &after[end..];
     }
+
     output.push_str(&escape_text_only(rest));
+
     output
 }
 
@@ -264,22 +294,27 @@ fn escape_text_only(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn children_html(node: Node, context: &DocCtx) -> String {
+fn children_html(node: Node, context: &DocContext) -> String {
     let mut output = String::new();
-    for c in node.children() {
-        node_html(c, context, &mut output);
+
+    for child in node.children() {
+        node_html(child, context, &mut output);
     }
+
     output
 }
 
-fn node_html(node: Node, context: &DocCtx, output: &mut String) {
+fn node_html(node: Node, context: &DocContext, output: &mut String) {
     if node.is_text() {
         output.push_str(&text_html(node.text().unwrap_or_default(), context));
+
         return;
     }
+
     if !node.is_element() {
         return;
     }
+
     match node.tag_name().name() {
         "see" | "seealso" => {
             if let Some(cref) = node.attribute("cref") {
@@ -289,10 +324,13 @@ fn node_html(node: Node, context: &DocCtx, output: &mut String) {
                 output.push_str(&langword_html(word));
             } else if let Some(href) = node.attribute("href").map(str::trim) {
                 let text = node.text().map(str::trim).filter(|t| !t.is_empty());
+
                 if let Some(uid) = href.strip_prefix("xref:") {
                     output.push_str(&link_html(uid, text, false, context));
+
                     return;
                 }
+
                 let inner = children_html(node, context);
                 let inner = if inner.trim().is_empty() {
                     escape(href)
@@ -316,6 +354,7 @@ fn node_html(node: Node, context: &DocCtx, output: &mut String) {
             let text = node.text().unwrap_or_default();
             output.push_str(&code_block(&highlight::csharp_plain(&dedent(text)), ""));
         }
+
         // A <para> may contain <code> or <list>: never nest those blocks inside <p>.
         "para" | "p" => output.push_str(&paragraphs(&children_html(node, context))),
         "b" | "strong" => output.push_str(&format!(
@@ -344,15 +383,17 @@ fn node_html(node: Node, context: &DocCtx, output: &mut String) {
     }
 }
 
-fn list_html(node: Node, context: &DocCtx, output: &mut String) {
+fn list_html(node: Node, context: &DocContext, output: &mut String) {
     let kind = node.attribute("type").unwrap_or("bullet");
     let part = |item: Node, tag: &str| {
         item.children()
-            .find(|c| c.has_tag_name(tag))
-            .map(|c| children_html(c, context))
+            .find(|child| child.has_tag_name(tag))
+            .map(|child| children_html(child, context))
     };
+
     if kind == "table" {
         output.push_str("<table>");
+
         for item in node.children().filter(roxmltree::Node::is_element) {
             let cell = if item.has_tag_name("listheader") {
                 "th"
@@ -365,23 +406,32 @@ fn list_html(node: Node, context: &DocCtx, output: &mut String) {
                 "<tr><{cell}>{term}</{cell}><{cell}>{desc}</{cell}></tr>"
             ));
         }
+
         output.push_str("</table>");
+
         return;
     }
+
     let tag = if kind == "number" { "ol" } else { "ul" };
     output.push_str(&format!("<{tag}>"));
-    for item in node.children().filter(|c| c.has_tag_name("item")) {
+
+    for item in node.children().filter(|child| child.has_tag_name("item")) {
         let term = part(item, "term");
         let desc = part(item, "description");
         output.push_str("<li>");
+
         match (term, desc) {
-            (Some(t), Some(d)) => output.push_str(&format!("<strong>{t}</strong> — {d}")),
-            (Some(t), None) => output.push_str(&t),
-            (None, Some(d)) => output.push_str(&d),
+            (Some(term), Some(description)) => {
+                output.push_str(&format!("<strong>{term}</strong> — {description}"))
+            }
+            (Some(term), None) => output.push_str(&term),
+            (None, Some(description)) => output.push_str(&description),
             (None, None) => output.push_str(&children_html(item, context)),
         }
+
         output.push_str("</li>");
     }
+
     output.push_str(&format!("</{tag}>"));
 }
 
@@ -400,8 +450,10 @@ fn expand_tabs(text: &str) -> String {
     if !text.contains('\t') {
         return text.to_string();
     }
+
     let mut output = String::with_capacity(text.len() + 32);
     let mut col = 0;
+
     for ch in text.chars() {
         match ch {
             '\t' => {
@@ -419,6 +471,7 @@ fn expand_tabs(text: &str) -> String {
             }
         }
     }
+
     output
 }
 
@@ -477,7 +530,7 @@ const BLOCK_ELEMENTS: [&str; 15] = [
     "h6",
 ];
 
-/// Name of the block element whose start tag begins at `s`, if any.
+/// Name of the block element that `text` starts with, if any.
 fn block_start(text: &str) -> Option<&'static str> {
     let rest = text.strip_prefix('<')?;
     BLOCK_ELEMENTS.iter().copied().find(|name| {
@@ -487,27 +540,32 @@ fn block_start(text: &str) -> Option<&'static str> {
     })
 }
 
-/// End index (exclusive) of the element `name` that starts at `start`, honoring nesting.
+/// End index (exclusive) of the element `name` that starts at `start`, counting nested elements.
 fn element_end(html: &str, start: usize, name: &str) -> usize {
     let open = format!("<{name}");
     let close = format!("</{name}>");
     let mut depth = 0;
     let mut i = start;
+
     while i < html.len() {
         let rest = &html[i..];
+
         if rest.starts_with(&close) {
             depth -= 1;
             i += close.len();
+
             if depth == 0 {
                 return i;
             }
             continue;
         }
+
         if rest.starts_with(&open) && block_start(rest) == Some(name) {
             depth += 1;
         }
         i += rest.chars().next().map_or(1, char::len_utf8);
     }
+
     html.len()
 }
 
@@ -519,16 +577,20 @@ pub fn paragraphs(html: &str) -> String {
     let mut inline = String::new();
     let flush = |inline: &mut String, output: &mut String| {
         let t = inline.trim();
+
         if !t.is_empty() {
             output.push_str("<p>");
             output.push_str(t);
             output.push_str("</p>");
         }
+
         inline.clear();
     };
     let mut index = 0;
+
     while index < html.len() {
         let rest = &html[index..];
+
         if let Some(name) = block_start(rest) {
             flush(&mut inline, &mut output);
             let end = element_end(html, index, name);
@@ -536,11 +598,14 @@ pub fn paragraphs(html: &str) -> String {
             index = end;
             continue;
         }
+
         let ch = rest.chars().next().unwrap();
         inline.push(ch);
         index += ch.len_utf8();
     }
+
     flush(&mut inline, &mut output);
+
     output
 }
 
@@ -552,79 +617,93 @@ fn attr<'a>(directive: &'a str, name: &str) -> Option<&'a str> {
     let pat = format!("{name}=\"");
     let start = directive.find(&pat)? + pat.len();
     let end = directive[start..].find('"')? + start;
+
     Some(&directive[start..end])
 }
 
 /// Load a snippet file region: `id="snippet1"` matches `// <snippet1>` … `// </snippet1>`.
 pub fn load_snippet(repo: &Path, source: &str, id: Option<&str>) -> Option<String> {
-    let rel = source.trim_start_matches("~/").trim_start_matches('/');
-    let text = std::fs::read_to_string(repo.join(rel)).ok()?;
+    let relative_path = source.trim_start_matches("~/").trim_start_matches('/');
+    let text = std::fs::read_to_string(repo.join(relative_path)).ok()?;
     let text = text.trim_start_matches('\u{feff}');
+
     let Some(id) = id else {
         return Some(dedent(text));
     };
-    let id_l = id.to_lowercase();
-    let open = format!("<{id_l}>");
-    let close = format!("</{id_l}>");
+    let lowercase_id = id.to_lowercase();
+    let open = format!("<{lowercase_id}>");
+    let close = format!("</{lowercase_id}>");
     let mut collecting = false;
     let mut found = false;
-    let mut buf = Vec::new();
+    let mut kept_lines = Vec::new();
+
     for line in text.lines() {
-        let l = line.to_lowercase();
-        let is_marker = l.trim_start().starts_with("//")
-            || l.trim_start().starts_with("/*")
-            || l.trim_start().starts_with("#region");
-        if is_marker && l.contains(&close) {
+        let lowered = line.to_lowercase();
+        let is_marker = lowered.trim_start().starts_with("//")
+            || lowered.trim_start().starts_with("/*")
+            || lowered.trim_start().starts_with("#region");
+
+        if is_marker && lowered.contains(&close) {
             collecting = false;
             continue;
         }
-        if is_marker && l.contains(&open) {
+
+        if is_marker && lowered.contains(&open) {
             collecting = true;
             found = true;
             continue;
         }
+
         if collecting {
-            // Drop nested snippet markers of other ids.
-            let t = l.trim_start();
-            if t.starts_with("//") && (t.contains("<snippet") || t.contains("</snippet")) {
+            // Remove the markers of other snippets nested inside this one.
+            let trimmed = lowered.trim_start();
+
+            if trimmed.starts_with("//")
+                && (trimmed.contains("<snippet") || trimmed.contains("</snippet"))
+            {
                 continue;
             }
-            buf.push(line);
+
+            kept_lines.push(line);
         }
     }
+
     if found {
-        Some(dedent(&buf.join("\n")))
+        Some(dedent(&kept_lines.join("\n")))
     } else {
         None
     }
 }
 
 fn learn_snippet_url(source: &str) -> String {
-    let rel = source.trim_start_matches("~/");
-    format!("https://github.com/dotnet/dotnet-api-docs/blob/main/{rel}")
+    let relative_path = source.trim_start_matches("~/");
+    format!("https://github.com/dotnet/dotnet-api-docs/blob/main/{relative_path}")
 }
 
 /// Rewrite DocFX-specific syntax into `CommonMark` + inline HTML.
-fn preprocess_markdown(src: &str, context: &DocCtx) -> String {
+fn preprocess_markdown(src: &str, context: &DocContext) -> String {
     let mut output = String::with_capacity(src.len() + 64);
-    // CDATA blocks are often indented as a whole; that would turn every line into an
-    // indented code block, so remove the common indentation first.
+    // A CDATA block is often indented as a whole, which would turn every line into an
+    // indented code block. Remove the shared indentation first.
     let src = dedent(src);
     let mut in_fence = false;
+
     for line in src.lines() {
-        let t = line.trim();
-        // Fenced code is passed through untouched (no xref/alert rewriting inside code).
-        if t.starts_with("```") {
+        let trimmed = line.trim();
+        // Fenced code is passed through unchanged (no xref or alert rewriting inside code).
+        if trimmed.starts_with("```") {
             in_fence = !in_fence;
-            output.push_str(t);
+            output.push_str(trimmed);
             output.push('\n');
             continue;
         }
+
         if in_fence {
             output.push_str(line);
             output.push('\n');
             continue;
         }
+
         // Snippets keep the directive's indentation so a snippet inside a list item stays
         // inside that item (an unindented fence would end the list and turn the following
         // indented paragraphs into code blocks).
@@ -633,22 +712,25 @@ fn preprocess_markdown(src: &str, context: &DocCtx) -> String {
             output.push('\n');
             output.push_str(indent);
             output.push_str("```csharp\n");
-            for l in code.lines() {
-                if !l.is_empty() {
+
+            for code_line in code.lines() {
+                if !code_line.is_empty() {
                     output.push_str(indent);
                 }
-                output.push_str(l);
+
+                output.push_str(code_line);
                 output.push('\n');
             }
+
             output.push_str(indent);
             output.push_str("```\n");
         };
         // :::code language="csharp" source="~/snippets/..." id="Snippet1":::
-        if t.starts_with(":::code") {
-            if attr(t, "language") == Some("csharp")
-                && let Some(source) = attr(t, "source")
+        if trimmed.starts_with(":::code") {
+            if attr(trimmed, "language") == Some("csharp")
+                && let Some(source) = attr(trimmed, "source")
             {
-                match load_snippet(context.repo, source, attr(t, "id")) {
+                match load_snippet(context.repo, source, attr(trimmed, "id")) {
                     Some(code) => push_fenced(&mut output, &code),
                     None => output.push_str(&format!(
                         "\n{indent}<a href=\"{}\">View C# example source</a>\n",
@@ -658,32 +740,38 @@ fn preprocess_markdown(src: &str, context: &DocCtx) -> String {
             }
             continue;
         }
+
         // DocFX layout directives (`:::row:::`, `:::column:::`, `:::image …:::`) have no equivalent.
-        if t.starts_with(":::") {
+        if trimmed.starts_with(":::") {
             continue;
         }
+
         // Legacy: [!code-csharp[Name#1](~/snippets/csharp/...cs#Snippet1)]
-        if let Some(rest) = t.strip_prefix("[!code-") {
+        if let Some(rest) = trimmed.strip_prefix("[!code-") {
             if (rest.starts_with("csharp[") || rest.starts_with("cs["))
-                && let (Some(a), Some(b)) = (t.find("]("), t.rfind(')'))
+                && let (Some(bracket_open), Some(paren_close)) =
+                    (trimmed.find("]("), trimmed.rfind(')'))
             {
-                let target = &t[a + 2..b];
+                let target = &trimmed[bracket_open + 2..paren_close];
                 let (path, id) = match target.split_once('#') {
-                    Some((p, i)) => (p, Some(i)),
+                    Some((file, snippet)) => (file, Some(snippet)),
                     None => (target, None),
                 };
+
                 if let Some(code) = load_snippet(context.repo, path, id) {
                     push_fenced(&mut output, &code);
                 }
             }
             continue;
         }
-        if t.starts_with("[!INCLUDE") || t.starts_with("> [!INCLUDE") {
+
+        if trimmed.starts_with("[!INCLUDE") || trimmed.starts_with("> [!INCLUDE") {
             continue;
         }
+
         // `<a name="x"></a>` link targets alone on a line would become empty paragraphs;
         // an empty `<div id>` is an HTML block in CommonMark and keeps the target.
-        if let Some(name) = t
+        if let Some(name) = trimmed
             .strip_prefix("<a name=\"")
             .and_then(|r| r.split_once("\"></a>"))
             .filter(|(_, rest)| rest.trim().is_empty())
@@ -694,11 +782,13 @@ fn preprocess_markdown(src: &str, context: &DocCtx) -> String {
             output.push_str(&format!("<div id=\"{}\"></div>\n\n", escape(name)));
             continue;
         }
+
         // > [!NOTE] -> > **Note**
         let mut line = fix_dangling_link(&xml_doc_tags_to_html(
             &strip_stray_doc_tags(&strip_inline_includes(line)),
             context,
         ));
+
         for (marker, label) in [
             ("[!NOTE]", "Note"),
             ("[!TIP]", "Tip"),
@@ -710,86 +800,100 @@ fn preprocess_markdown(src: &str, context: &DocCtx) -> String {
                 line = line.replace(marker, &format!("**{label}**"));
             }
         }
+
         output.push_str(&rewrite_xrefs(&line, context));
         output.push('\n');
     }
+
     output
 }
 
 /// Structural XML doc tags that sometimes leak into markdown text (e.g. a literal
 /// `</remarks>` inside a CDATA block); as raw HTML they would close random elements.
 fn strip_stray_doc_tags(line: &str) -> String {
-    let mut s = line.to_string();
+    let mut cleaned = line.to_string();
+
     for tag in [
         "remarks", "summary", "returns", "value", "example", "para", "format",
     ] {
-        for t in [format!("<{tag}>"), format!("</{tag}>")] {
-            if s.contains(&t) {
-                s = s.replace(&t, if tag == "para" { "\n\n" } else { "" });
+        for tag_text in [format!("<{tag}>"), format!("</{tag}>")] {
+            if cleaned.contains(&tag_text) {
+                cleaned = cleaned.replace(&tag_text, if tag == "para" { "\n\n" } else { "" });
             }
         }
     }
-    s
+
+    cleaned
 }
 
 /// XML doc tags written inside markdown (`<see cref="…"/>`, `<see langword="…"/>`,
 /// `<paramref name="…"/>`, `<c>…</c>`) become the same HTML as in XML docs.
-/// Left as-is, markdown passes them through as unknown tags (invisible text), and a
-/// backtick in a cref (`List`1`) even starts a code span.
-fn xml_doc_tags_to_html(line: &str, context: &DocCtx) -> String {
+/// Left as they are, markdown passes them through as unknown tags (invisible text), and a
+/// backtick in a cref (``List`1``) would even start a code span.
+fn xml_doc_tags_to_html(line: &str, context: &DocContext) -> String {
     if !line.contains('<') {
         return line.to_string();
     }
+
     let mut output = String::with_capacity(line.len());
     let mut rest = line;
+
     loop {
         let next = ["<see ", "<seealso ", "<paramref ", "<typeparamref ", "<c>"]
             .iter()
-            .filter_map(|p| rest.find(p).map(|i| (i, *p)))
+            .filter_map(|candidate| {
+                rest.find(candidate)
+                    .map(|tag_start| (tag_start, *candidate))
+            })
             .min();
-        let Some((i, prefix)) = next else { break };
-        output.push_str(&rest[..i]);
-        let tail = &rest[i..];
+        let Some((tag_start, prefix)) = next else {
+            break;
+        };
+        output.push_str(&rest[..tag_start]);
+        let tail = &rest[tag_start..];
+
         if prefix == "<c>" {
-            if let Some(j) = tail.find("</c>") {
-                output.push_str(&format!("<code>{}</code>", &tail[3..j]));
-                rest = &tail[j + 4..];
+            if let Some(close_start) = tail.find("</c>") {
+                output.push_str(&format!("<code>{}</code>", &tail[3..close_start]));
+                rest = &tail[close_start + 4..];
             } else {
                 output.push_str("&lt;c&gt;");
                 rest = &tail[3..];
             }
             continue;
         }
-        let Some(gt) = tail.find('>') else {
+
+        let Some(tag_end) = tail.find('>') else {
             output.push_str(tail);
             rest = "";
             break;
         };
-        let tag = &tail[..=gt];
+        let tag = &tail[..=tag_end];
         let self_closing = tag.ends_with("/>");
         let tag_name = prefix.trim_start_matches('<').trim();
         // `<see cref="X">text</see>` carries its own link text.
         let (inner, after) = if self_closing {
-            (None, &tail[gt + 1..])
+            (None, &tail[tag_end + 1..])
         } else {
             let close = format!("</{tag_name}>");
-            match tail[gt + 1..].find(&close) {
-                Some(k) => (
-                    Some(tail[gt + 1..gt + 1 + k].trim()),
-                    &tail[gt + 1 + k + close.len()..],
+
+            match tail[tag_end + 1..].find(&close) {
+                Some(inner_end) => (
+                    Some(tail[tag_end + 1..tag_end + 1 + inner_end].trim()),
+                    &tail[tag_end + 1 + inner_end + close.len()..],
                 ),
-                None => (None, &tail[gt + 1..]),
+                None => (None, &tail[tag_end + 1..]),
             }
         };
         // Tolerate a missing closing quote: `<see cref="T:Foo`1>`.
         let cref = attr(tag, "cref").or_else(|| {
-            tag.find("cref=\"").map(|i| {
-                tag[i + 6..]
+            tag.find("cref=\"").map(|tag_start| {
+                tag[tag_start + 6..]
                     .trim_end_matches(|c: char| matches!(c, '>' | '/' | '"') || c.is_whitespace())
             })
         });
         let html = if let Some(cref) = cref {
-            link_html(cref, inner.filter(|t| !t.is_empty()), false, context)
+            link_html(cref, inner.filter(|text| !text.is_empty()), false, context)
         } else if let Some(word) = attr(tag, "langword") {
             langword_html(word)
         } else if let Some(name) = attr(tag, "name") {
@@ -806,90 +910,107 @@ fn xml_doc_tags_to_html(line: &str, context: &DocCtx) -> String {
         output.push_str(&html);
         rest = after;
     }
+
     output.push_str(rest);
+
     output
 }
 
-/// `… Standard](https://…)` with the opening `[` missing (a source typo) renders as raw
-/// text; turn the dangling target into a visible link instead.
+/// A link like `… Standard](https://…)` is missing its opening `[` (a typo in the source),
+/// so it would show as raw text. Turn the loose target into a visible link instead.
 fn fix_dangling_link(line: &str) -> String {
     let mut output = line.to_string();
     let mut from = 0;
-    while let Some(rel) = output[from..].find("](http") {
-        let i = from + rel;
-        let opened = output[..i].matches('[').count();
-        let closed = output[..i].matches(']').count();
-        let Some(end) = output[i..].find(')').map(|j| i + j) else {
+
+    while let Some(offset) = output[from..].find("](http") {
+        let target_start = from + offset;
+        let opened = output[..target_start].matches('[').count();
+        let closed = output[..target_start].matches(']').count();
+
+        let Some(end) = output[target_start..]
+            .find(')')
+            .map(|paren_offset| target_start + paren_offset)
+        else {
             break;
         };
+
         if opened <= closed {
-            let url = output[i + 2..end].to_string();
+            let url = output[target_start + 2..end].to_string();
             let replacement = format!(" ([source]({url}))");
-            output.replace_range(i..=end, &replacement);
-            from = i + replacement.len();
+            output.replace_range(target_start..=end, &replacement);
+            from = target_start + replacement.len();
         } else {
             from = end;
         }
     }
+
     output
 }
 
 /// Remove `[!INCLUDE[name](~/includes/file.md)]` tokens embedded in a line.
 fn strip_inline_includes(line: &str) -> String {
-    let mut s = line.to_string();
-    while let Some(i) = s.find("[!INCLUDE") {
-        // the token ends at the first ")]" after it
-        match s[i..].find(")]") {
-            Some(j) => s.replace_range(i..i + j + 2, ""),
+    let mut text = line.to_string();
+
+    while let Some(start) = text.find("[!INCLUDE") {
+        // The token ends at the first `)]` after it.
+        match text[start..].find(")]") {
+            Some(end_offset) => text.replace_range(start..start + end_offset + 2, ""),
             None => break,
         }
     }
-    s
+
+    text
 }
 
 /// `<xref:uid>` -> inline link; `](xref:uid)` -> `](url)`; `](/dotnet/…)` -> absolute learn URL.
-fn rewrite_xrefs(line: &str, context: &DocCtx) -> String {
+fn rewrite_xrefs(line: &str, context: &DocContext) -> String {
     // Tolerate `[text](<xref:uid>)` and the malformed `[text](<xref:uid)`.
     let line = line.replace("](<xref:", "](xref:");
     let mut output = String::with_capacity(line.len());
     let mut rest = line.as_str();
-    while let Some(i) = rest.find("<xref:") {
-        output.push_str(&rest[..i]);
-        let after = &rest[i + 6..];
+
+    while let Some(start) = rest.find("<xref:") {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 6..];
         // A uid never contains whitespace; `<xref:Foo.Bar, the …` (missing `>`) ends at the space.
-        let ws = after
+        let whitespace_end = after
             .find(|c: char| c.is_whitespace())
             .unwrap_or(after.len());
         let (uid, consumed) = match after.find('>') {
-            Some(j) if j < ws => (&after[..j], j + 1),
+            Some(close) if close < whitespace_end => (&after[..close], close + 1),
             _ => {
-                let uid = after[..ws].trim_end_matches([',', '.', ';', ':', ')']);
+                let uid = after[..whitespace_end].trim_end_matches([',', '.', ';', ':', ')']);
                 (uid, uid.len())
             }
         };
+
         if uid.is_empty() {
             output.push_str("&lt;xref:");
             rest = after;
             continue;
         }
-        let nwt = uid.contains("displayProperty=nameWithType")
+
+        let with_type = uid.contains("displayProperty=nameWithType")
             || uid.contains("displayProperty=fullName");
-        output.push_str(&link_html(uid, None, nwt, context));
+        output.push_str(&link_html(uid, None, with_type, context));
         rest = &after[consumed..];
     }
+
     output.push_str(rest);
-    let mut s = output;
-    while let Some(i) = s.find("](xref:") {
-        let after = &s[i + 7..];
-        let Some(j) = after.find(')') else { break };
-        let uid = after[..j].trim_end_matches('>');
+    let mut text = output;
+
+    while let Some(start) = text.find("](xref:") {
+        let after = &text[start + 7..];
+        let Some(close) = after.find(')') else { break };
+        let uid = after[..close].trim_end_matches('>');
         let url = match context.model.resolve(uid) {
-            Some(t) => format!("{}{}", context.root, t.url),
+            Some(target) => format!("{}{}", context.root, target.url),
             None => model::learn_url(uid),
         };
-        s = format!("{}]({}){}", &s[..i], url, &after[j + 1..]);
+        text = format!("{}]({}){}", &text[..start], url, &after[close + 1..]);
     }
-    absolutize_links(&s)
+
+    absolutize_links(&text)
 }
 
 const LEARN: &str = "https://learn.microsoft.com/";
@@ -904,50 +1025,60 @@ fn absolutize_links(text: &str) -> String {
         .replace("href=\"~/", &format!("href=\"{REPO_BLOB}"))
 }
 
-pub fn markdown(source: &str, context: &DocCtx) -> String {
+pub fn markdown(source: &str, context: &DocContext) -> String {
     let pre = preprocess_markdown(source, context);
     render_markdown(&pre, context.heading_shift)
 }
 
 /// Sentences, not code: no code punctuation, mostly letters, and at least a few words.
 fn looks_like_prose(text: &str) -> bool {
-    let t = text.trim();
-    if t.len() < 40 || t.contains([';', '{', '}', '=', '(', ')', '<', '>', '[', ']']) {
+    let trimmed = text.trim();
+
+    if trimmed.len() < 40 || trimmed.contains([';', '{', '}', '=', '(', ')', '<', '>', '[', ']']) {
         // Parentheses are common in prose, but so is code; only allow them with a sentence end.
-        let sentence = t.ends_with('.') || t.ends_with(':');
-        let code_chars = t
+        let sentence = trimmed.ends_with('.') || trimmed.ends_with(':');
+        let code_chars = trimmed
             .chars()
-            .filter(|c| matches!(c, ';' | '{' | '}' | '=' | '<' | '>' | '[' | ']'))
+            .filter(|ch| matches!(ch, ';' | '{' | '}' | '=' | '<' | '>' | '[' | ']'))
             .count();
-        if !(sentence && code_chars == 0 && t.len() >= 40) {
+
+        if !(sentence && code_chars == 0 && trimmed.len() >= 40) {
             return false;
         }
     }
-    let letters = t
+
+    let letters = trimmed
         .chars()
-        .filter(|c| {
-            c.is_alphabetic() || *c == ' ' || *c == '`' || *c == '\'' || *c == ',' || *c == '.'
+        .filter(|ch| {
+            ch.is_alphabetic()
+                || *ch == ' '
+                || *ch == '`'
+                || *ch == '\''
+                || *ch == ','
+                || *ch == '.'
         })
         .count();
-    letters * 100 / t.len() > 90 && t.split_whitespace().count() >= 8
+
+    letters * 100 / trimmed.len() > 90 && trimmed.split_whitespace().count() >= 8
 }
 
 /// Render `CommonMark` (with GFM tables), highlighting C# code blocks.
 pub fn render_markdown(source: &str, heading_shift: u8) -> String {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     let mut events = Vec::new();
-    // (language, text, indented?)
+    // (language, text, is indented)
     let mut code: Option<(String, String, bool)> = None;
-    for ev in Parser::new_ext(source, opts) {
-        match ev {
+
+    for event in Parser::new_ext(source, opts) {
+        match event {
             Event::Start(Tag::CodeBlock(kind)) => {
                 let (lang, indented) = match kind {
-                    CodeBlockKind::Fenced(l) => (l.to_string(), false),
+                    CodeBlockKind::Fenced(language) => (language.to_string(), false),
                     CodeBlockKind::Indented => (String::new(), true),
                 };
                 code = Some((lang, String::new(), indented));
             }
-            Event::Text(t) if code.is_some() => code.as_mut().unwrap().1.push_str(&t),
+            Event::Text(text) if code.is_some() => code.as_mut().unwrap().1.push_str(&text),
             Event::End(TagEnd::CodeBlock) => {
                 if let Some((lang, text, indented)) = code.take() {
                     let text = dedent(&text);
@@ -957,6 +1088,7 @@ pub fn render_markdown(source: &str, heading_shift: u8) -> String {
                         events.push(Event::Html(render_markdown(&text, heading_shift).into()));
                         continue;
                     }
+
                     let lang_l = lang.to_lowercase();
                     let is_csharp = lang_l.is_empty()
                         || lang_l.contains("csharp")
@@ -970,6 +1102,7 @@ pub fn render_markdown(source: &str, heading_shift: u8) -> String {
                     events.push(Event::Html(format!("{}\n", code_block(&body, "")).into()));
                 }
             }
+
             Event::Start(Tag::Heading {
                 level,
                 id,
@@ -984,11 +1117,13 @@ pub fn render_markdown(source: &str, heading_shift: u8) -> String {
             Event::End(TagEnd::Heading(level)) => {
                 events.push(Event::End(TagEnd::Heading(shift(level, heading_shift))));
             }
-            e => events.push(e),
+            other => events.push(other),
         }
     }
+
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
+
     html
 }
 
@@ -1026,7 +1161,7 @@ mod tests {
             html.contains("example-wrap") && html.contains("<span class=\"kw\">int</span>"),
             "{html}"
         );
-        // other languages are escaped, not highlighted as C#
+        // Other languages are escaped, not highlighted as C#.
         assert!(!render_markdown("```fsharp\nlet x = 1\n```", 0).contains("class=\"kw\""));
     }
 
