@@ -46,7 +46,7 @@ The runner compiles each block, runs it twice on this machine (second pass in re
 | `src/assets.rs`                                    | copies rustdoc's `static.files` from the toolchain (`CSDOC_RUSTDOC_STATIC`) |
 | `src/render.rs`                                    | pass 2: every page in rustdoc's DOM, search index                          |
 | `src/examples.rs`                                  | generated examples for items without an official one                       |
-| `src/outputs.rs`, `data/`, `tools/`                | recorded example output: lookup, cache file, the runner that fills it      |
+| `src/outputs.rs`, `tools/`                         | recorded example output: lookup and the runner that fills the cache file   |
 | `src/linkcheck.rs`                                 | local link checker (report only)                                           |
 | `web/`                                             | browser code in Rust ([Leptos](https://leptos.dev)), compiled to WebAssembly: search (`search.rs`, `search_ui.rs`), sidebar and copy path (`page.rs`) |
 | `xtask/`                                           | `cargo xtask web`: builds `web/` and writes `web/dist/` (not committed)    |

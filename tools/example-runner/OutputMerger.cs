@@ -24,20 +24,17 @@ internal static partial class OutputMerger
         string dataPath,
         string forwardResultsPath,
         string reverseResultsPath,
-        string blocksPath = null)
+        string blocksPath)
     {
         var forward = LoadOkOutputs(forwardResultsPath);
         var reverse = LoadOkOutputs(reverseResultsPath);
 
-        if (blocksPath != null)
-        {
-            // Results cached from older runs may belong to blocks that no longer exist.
-            HashSet<string> currentHashes = [.. ResultStore.ReadBlocks(blocksPath).Select(block => block.Hash)];
+        // Results cached from older runs may belong to blocks that no longer exist.
+        HashSet<string> currentHashes = [.. ResultStore.ReadBlocks(blocksPath).Select(block => block.Hash)];
 
-            forward = forward
-                .Where(entry => currentHashes.Contains(entry.Key))
-                .ToDictionary(entry => entry.Key, entry => entry.Value);
-        }
+        forward = forward
+            .Where(entry => currentHashes.Contains(entry.Key))
+            .ToDictionary(entry => entry.Key, entry => entry.Value);
 
         string[] localNames = FindLocalNames();
         var statistics = new MergeStatistics();

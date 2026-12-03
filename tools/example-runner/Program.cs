@@ -3,10 +3,9 @@
 //
 //   all   <blocks.jsonl> [--work dir] [--limit n] [--shards n] [--resume]   the whole pipeline
 //
-// Steps used by `all` (they can also be run by hand):
+// Steps `all` runs itself (they can also be run by hand):
 //   gen   <blocks.jsonl> <snippetsDir>                           one S_<hash>.cs per block
 //   run   <results.jsonl> <shard> <shards> [reverse]             run snippets, append results
-//   merge <data.jsonl> <results-a.jsonl> <results-b.jsonl>       keep outputs both runs agree on
 using System;
 using System.Globalization;
 using System.Linq;
@@ -43,14 +42,6 @@ internal static class Program
                     shard: int.Parse(arguments[2], CultureInfo.InvariantCulture),
                     shardCount: int.Parse(arguments[3], CultureInfo.InvariantCulture),
                     reverse: arguments.Length > 4 && arguments[4] == "reverse");
-            }
-
-            case "merge":
-            {
-                return OutputMerger.Merge(
-                    dataPath: arguments[1],
-                    forwardResultsPath: arguments[2],
-                    reverseResultsPath: arguments[3]);
             }
 
             default:
