@@ -1,0 +1,63 @@
+//! Verifies that every local `href` in the generated site points to an existing file.
+
+use rayon::prelude::*;
+use std::path::{Path, PathBuf};
+
+pub struct Report {
+    pub files: usize,
+    pub links: usize,
+    pub broken: Vec<(PathBuf, String)>,
+}
+
+fn hrefs(html: &str) -> impl Iterator<Item = &str> {
+    html.split("href=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+}
+
+fn is_local(href: &str) -> bool {
+    !(href.is_empty()
+        || href.starts_with('#')
+        || href.starts_with("http://")
+        || href.starts_with("https://")
+        || href.starts_with("mailto:")
+        || href.starts_with("javascript:")
+        || href.starts_with("//"))
+}
+
+pub fn check(out: &Path) -> Report {
+    let files: Vec<PathBuf> = walkdir::WalkDir::new(out)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "html"))
+        .map(|e| e.into_path())
+        .collect();
+    let results: Vec<(usize, Vec<(PathBuf, String)>)> = files
+        .par_iter()
+        .map(|file| {
+            let Ok(html) = std::fs::read_to_string(file) else {
+                return (0, Vec::new());
+            };
+            let dir = file.parent().unwrap_or(out);
+            let mut n = 0;
+            let mut broken = Vec::new();
+            for href in hrefs(&html).filter(|h| is_local(h)) {
+                n += 1;
+                let path = href.split(['#', '?']).next().unwrap_or(href);
+                let path = path.replace("&amp;", "&").replace("%60", "`");
+                if path.is_empty() {
+                    continue;
+                }
+                if !dir.join(&path).exists() {
+                    broken.push((file.clone(), href.to_string()));
+                }
+            }
+            (n, broken)
+        })
+        .collect();
+    Report {
+        files: files.len(),
+        links: results.iter().map(|r| r.0).sum(),
+        broken: results.into_iter().flat_map(|r| r.1).collect(),
+    }
+}
