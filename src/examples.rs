@@ -445,11 +445,24 @@ impl<'a> Gen<'a> {
         if t.kind != TypeKind::Enum {
             return None;
         }
-        let f = t
-            .members
-            .iter()
-            .find(|m| m.kind == MemberKind::Field && m.name != "value__")?;
-        Some(format!("{}.{}", self.cs_type(&t.name, ""), f.name))
+        let name = self.cs_type(&t.name, "");
+        let picked = match name.as_str() {
+            "BindingFlags" => return Some("BindingFlags.Public | BindingFlags.Instance".into()),
+            "NumberStyles" => "Any",
+            "FileMode" => "OpenOrCreate",
+            "RegexOptions" => "IgnoreCase",
+            _ => "None",
+        };
+        let fields = || {
+            t.members
+                .iter()
+                .filter(|m| m.kind == MemberKind::Field && m.name != "value__")
+        };
+        // Flags-style enums read best with no flags set; otherwise the first member.
+        let f = fields()
+            .find(|m| m.name == picked)
+            .or_else(|| fields().next())?;
+        Some(format!("{name}.{}", f.name))
     }
 
     /// `Activity+Enumerator<T>` -> `Enumerator`
