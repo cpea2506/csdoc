@@ -44,16 +44,10 @@ jobs:
       - name: Cache Rust build output
         uses: Swatinem/rust-cache@v2
 
-      # wasm-opt makes the WebAssembly smaller. If this step fails the build still works, with
-      # a larger file.
-      - name: Install binaryen (wasm-opt)
-        continue-on-error: true
-        run: |
-          curl -sSfL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz \
-            | tar xz -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
-
       # The site generator embeds this, so it has to be built before anything compiles it.
+      # wasm-opt is not installed here on purpose: the checks of the browser code were made
+      # without it, and it would change the file that is deployed. Install binaryen and
+      # re-run those checks before adding it.
       - name: Build the browser code
         run: cargo xtask web
 
