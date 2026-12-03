@@ -468,7 +468,9 @@ impl<'a> Gen<'a> {
             "char" => "'a'".into(),
             "object" => "new object()".into(),
             "string" => {
-                if lname.contains("path") || lname.contains("file") {
+                if lname == "message" {
+                    "\"Something went wrong.\"".into()
+                } else if lname.contains("path") || lname.contains("file") {
                     "\"example.txt\"".into()
                 } else if lname.contains("format") {
                     "\"{0}\"".into()
@@ -1596,7 +1598,24 @@ impl<'a> Gen<'a> {
                     .zip(&m.param_names)
                     .map(|(full, pname)| {
                         let cs = self.cs_type(full, &m.signature);
-                        let v = self.value(&cs, Some(full), pname, &mut b)?;
+                        let v = match (pname.as_str(), short) {
+                            ("message", s) if s.starts_with("Obsolete") => {
+                                "\"Use the new API instead.\"".into()
+                            }
+                            ("message", "RequiresUnreferencedCode" | "RequiresDynamicCode") => {
+                                "\"Uses reflection to read properties.\"".into()
+                            }
+                            ("message", "RequiresAssemblyFiles") => {
+                                "\"Reads Assembly.Location.\"".into()
+                            }
+                            ("message", "RequiresPreviewFeatures") => {
+                                "\"This API is in preview.\"".into()
+                            }
+                            ("message", "UnsupportedOSPlatform") => {
+                                "\"Not available on this platform.\"".into()
+                            }
+                            _ => self.value(&cs, Some(full), pname, &mut b)?,
+                        };
                         let constant = v.starts_with(['"', '\'', '-'])
                             || v.starts_with(|c: char| c.is_ascii_digit())
                             || v == "true"
