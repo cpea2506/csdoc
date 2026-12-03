@@ -613,6 +613,14 @@ impl<'a> Gen<'a> {
         }
         let (base, args) = generic_args(cs);
         match (base, args.len()) {
+            ("Vector64" | "Vector128" | "Vector256" | "Vector512" | "Vector", 1) => {
+                let v = self.value(&args[0], None, name, b)?;
+                return Some(if base == "Vector" {
+                    format!("new Vector<{}>({v})", args[0])
+                } else {
+                    format!("{base}.Create<{}>({v})", args[0])
+                });
+            }
             ("ReadOnlySpan", 1) if args[0] == "byte" && lname.starts_with("utf8") => {
                 return Some(format!("{}u8", self.value("string", None, name, b)?));
             }
