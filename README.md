@@ -1,39 +1,64 @@
 # csdoc
 
-C# documentation in the style of the Rust standard library.
+C# API documentation in the style of the Rust standard library.
 
-<img width="1662" height="1341" alt="image" src="https://github.com/user-attachments/assets/9bbeb0b5-1eb3-4a88-803a-a6d3a0a25ba7" />
+<img width="1662" height="1341" alt="csdoc showing a System namespace page" src="https://github.com/user-attachments/assets/9bbeb0b5-1eb3-4a88-803a-a6d3a0a25ba7" />
 
-csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dotnet-api-docs) (the XML behind learn.microsoft.com/dotnet/api) and builds a static site that looks and works like [doc.rust-lang.org/std](https://doc.rust-lang.org/std/index.html).
+csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dotnet-api-docs) (the XML behind learn.microsoft.com/dotnet/api) and generates a static site that looks and works like [doc.rust-lang.org/std](https://doc.rust-lang.org/std/index.html).
 
-- **rustdoc's real frontend:** themes, settings, keyboard shortcuts and sidebar, copied from your Rust toolchain at build time.
-- **Microsoft's own content:** descriptions, remarks, parameters and examples come from the XML. csdoc adds no hand-written prose.
-- **An example for every item:** Microsoft's snippets when they exist, otherwise one generated from the signature, with an edge case where the docs list exceptions. Generated blocks are labeled.
-- **One framework at a time:** only APIs that ship in it (default `net-10.0`).
+## Features
 
-## Usage
+- **rustdoc's frontend**: themes, settings, keyboard shortcuts, search and sidebar, copied from your Rust toolchain at build time.
+- **Microsoft's content**: descriptions, remarks, parameters and examples come from the XML. csdoc adds no hand-written prose.
+- **An example for every item**: Microsoft's snippets when they exist, otherwise one generated from the signature (labeled as generated), with an edge case where the docs list exceptions.
+- **One framework at a time**: only APIs that ship in the chosen framework (default `net-10.0`).
 
-Requires Rust and the `rust-docs` component (`rustup component add rust-docs`).
+## Quick start
+
+**Requirements:** Rust, the `rust-docs` component (`rustup component add rust-docs`).
+
+1. Build the site:
+
+   ```powershell
+   cargo run --release
+   ```
+
+   This fetches `dotnet-api-docs` into `~/.cache/csdoc/` (first run only) and writes the site to `target/doc`.
+
+2. Serve it with any static server:
+
+   ```powershell
+   python -m http.server -d target/doc
+   ```
+
+3. Open <http://localhost:8000/System/index.html>.
+
+## Configuration
+
+csdoc takes no arguments. Set these environment variables to change its behavior:
+
+| Variable          | Default                        | Description                                       |
+| ----------------- | ------------------------------ | ------------------------------------------------- |
+| `CSDOC_REPO`      | fetched into `~/.cache/csdoc/` | Path to an existing `dotnet-api-docs` checkout; skips the fetch |
+| `CSDOC_FRAMEWORK` | `net-10.0`                     | Any moniker in `xml/FrameworksIndex`              |
+| `CSDOC_OUT`       | `target/doc`                   | Output folder                                     |
+| `CSDOC_NS`        | all                            | Limit to some namespaces, e.g. `System.Collections*` |
+
+For a fast iteration loop, build a single namespace:
 
 ```powershell
-cargo run --release    # fetches dotnet-api-docs (~750 MB the first time) and writes target/doc
+$env:CSDOC_NS = "System.Collections*"
+cargo run --release
 ```
 
-Preview with any static server, e.g. `python -m http.server -d target/doc`, then open `/System/index.html`.
+## Deploying your own copy
 
-There are no arguments. Optional environment variables:
+The included GitHub Actions workflows build the site and deploy it to GitHub Pages on every push to `main`, and rebuild it when `dotnet-api-docs` changes (checked every 6 hours). To use them in a fork, set **Settings → Pages → Source** to **GitHub Actions**.
 
-| Variable          | Default                        | Meaning                                              |
-| ----------------- | ------------------------------ | ---------------------------------------------------- |
-| `CSDOC_REPO`      | fetched into `~/.cache/csdoc/` | use this dotnet-api-docs checkout, skip the fetch    |
-| `CSDOC_FRAMEWORK` | `net-10.0`                     | any moniker in `xml/FrameworksIndex`                 |
-| `CSDOC_OUT`       | `target/doc`                   | output folder                                        |
-| `CSDOC_NS`        | all                            | only some namespaces, e.g. `System.Collections*`     |
+## Contributing
 
-## Publishing
-
-GitHub Actions deploys the site to GitHub Pages on every push to `main`, and rebuilds it when `dotnet/dotnet-api-docs` changes (checked every 6 hours). One-time setup: **Settings → Pages → Source: GitHub Actions**.
+Changes here should be about how things are rendered. Content errors belong upstream in `dotnet-api-docs`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run and a map of the source code.
 
 ## License
 
-csdoc's code is MIT. Generated sites include Microsoft's .NET API docs (CC BY 4.0, samples MIT), rustdoc's frontend (MIT OR Apache-2.0) and its fonts (SIL OFL 1.1). See [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+csdoc's code is MIT. Generated sites include Microsoft's .NET API docs (CC BY 4.0, samples MIT), rustdoc's frontend (MIT OR Apache-2.0) and its fonts (SIL OFL 1.1). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
