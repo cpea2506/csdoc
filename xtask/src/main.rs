@@ -132,6 +132,7 @@ fn compile(root: &Path) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
         .current_dir(root)
+        .env("RUSTFLAGS", path_remapping(root)?)
         .args(["build", "--package", PACKAGE])
         .args([
             "--target",
@@ -150,6 +151,33 @@ fn compile(root: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Compiler flags that replace the machine's own directories in the output with fixed names.
+///
+/// Panic messages in the standard library and in dependencies contain the path of their source
+/// file. Without this the published file would hold the builder's home directory (and so their
+/// user name), and a build on one machine would differ from a build on another. This replaces
+/// any `RUSTFLAGS` set in the environment, which is fine here: nothing else is needed for this
+/// one crate.
+fn path_remapping(root: &Path) -> Result<String> {
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))
+        .context("could not find the Cargo home directory")?;
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .context("running rustc")?
+        .stdout;
+    let sysroot = String::from_utf8(sysroot)?;
+
+    Ok(format!(
+        "--remap-path-prefix={}=/csdoc --remap-path-prefix={}=/cargo --remap-path-prefix={}=/rust",
+        root.display(),
+        cargo_home.display(),
+        sysroot.trim(),
+    ))
 }
 
 /// The JavaScript glue and the processed `.wasm`, written to `dist`.
@@ -194,12 +222,22 @@ fn optimize(wasm_path: &Path, keep_names: bool) -> Result<()> {
     check_loadable(wasm_path)
 }
 
-/// Check the file against the features every current browser supports. A file that fails this
-/// would break the search and the sidebar for every visitor.
+/// Check the file against the original WebAssembly plus exactly the features in `FEATURES`. A
+/// file that fails this would break the search and the sidebar for every visitor.
 fn check_loadable(wasm_path: &Path) -> Result<()> {
+    use wasmparser::WasmFeatures as Allowed;
+
+    let allowed = Allowed::WASM1
+        | Allowed::BULK_MEMORY
+        | Allowed::BULK_MEMORY_OPT
+        | Allowed::CALL_INDIRECT_OVERLONG
+        | Allowed::MULTI_VALUE
+        | Allowed::REFERENCE_TYPES
+        | Allowed::SATURATING_FLOAT_TO_INT
+        | Allowed::SIGN_EXTENSION;
     let bytes = std::fs::read(wasm_path)?;
 
-    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::default())
+    wasmparser::Validator::new_with_features(allowed)
         .validate_all(&bytes)
         .map(|_| ())
         .context("the optimized WebAssembly is not valid standard WebAssembly")
