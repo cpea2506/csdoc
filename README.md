@@ -8,20 +8,23 @@ csdoc reads Microsoft's [`dotnet/dotnet-api-docs`](https://github.com/dotnet/dot
 
 ## Features
 
-- **rustdoc's frontend**: themes, settings, keyboard shortcuts, search and sidebar, copied from your Rust toolchain at build time.
+- **rustdoc's frontend**: themes, settings and keyboard shortcuts, copied from your Rust toolchain at build time. csdoc's own search and namespace sidebar are written in Rust ([Leptos](https://leptos.dev)) and run in the browser as WebAssembly.
 - **Microsoft's content**: descriptions, remarks, parameters and examples come from the XML. csdoc adds no hand-written prose.
 - **An example for every item**: Microsoft's snippets when they exist, otherwise one generated from the signature (labeled as generated), with an edge case where the docs list exceptions.
 - **One framework at a time**: only APIs that ship in the chosen framework (default `net-10.0`).
 
 ## Quick start
 
-**Requirements:** Rust, the `rust-docs` component (`rustup component add rust-docs`).
+**Requirements:** Rust, the `rust-docs` component (`rustup component add rust-docs`) and the WebAssembly target (`rustup target add wasm32-unknown-unknown`).
 
-1. Build the site:
+1. Build the browser code (search, sidebar, copy path), then the site:
 
    ```sh
+   cargo xtask web
    cargo run --release
    ```
+
+   `cargo xtask web` compiles the Rust code in `web/` to WebAssembly. It only needs to run again when that code changes. If `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)) is installed, it also makes the file smaller.
 
    This fetches `dotnet-api-docs` into `~/.cache/csdoc/` (first run only) and writes the site to `target/doc`.
 
@@ -62,4 +65,4 @@ Changes here should be about how things are rendered. Content errors belong upst
 
 ## License
 
-csdoc's code is MIT. Generated sites include Microsoft's .NET API docs (CC BY 4.0, samples MIT), rustdoc's frontend (MIT OR Apache-2.0) and its fonts (SIL OFL 1.1). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+csdoc's code is MIT. Generated sites include Microsoft's .NET API docs (CC BY 4.0, samples MIT), rustdoc's frontend (MIT OR Apache-2.0), its fonts (SIL OFL 1.1) and csdoc's own WebAssembly, which contains Leptos and wasm-bindgen (MIT OR Apache-2.0). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

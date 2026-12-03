@@ -16,12 +16,17 @@ use std::sync::{Mutex, OnceLock};
 
 const RECORDED: &str = include_str!("../data/example-outputs.jsonl");
 
-/// FNV-1a, 64 bit. Hand-rolled because `DefaultHasher` is not stable across Rust versions.
+/// FNV-1a, 64 bit, of a block of example code.
 pub fn code_hash(code: &str) -> String {
+    hash_bytes(code.as_bytes())
+}
+
+/// FNV-1a, 64 bit. Hand-rolled because `DefaultHasher` is not stable across Rust versions.
+pub fn hash_bytes(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
 
-    for byte in code.bytes() {
-        hash ^= u64::from(byte);
+    for byte in bytes {
+        hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
 

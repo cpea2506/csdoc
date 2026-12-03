@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "web", "xtask"]
+resolver = "3"
+
 [package]
 name = "csdoc"
 version = "0.1.0"
@@ -15,3 +19,13 @@ walkdir = "2"
 
 [profile.release]
 debug = false
+
+# Size-first profile for the browser code in `web/`. It is separate from `release`, which
+# stays tuned for generating the site quickly.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

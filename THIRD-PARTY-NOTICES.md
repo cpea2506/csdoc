@@ -15,6 +15,11 @@ contain material from the sources below, under their own licenses. This file and
 and items without an official example get a generated one, labeled as such on the
 page. csdoc is not affiliated with or endorsed by Microsoft or the .NET Foundation.
 
+## Browser code (Leptos, wasm-bindgen)
+
+- **What:** csdoc's search, namespace sidebar and copy-path button are Rust code compiled to WebAssembly (`static.files/csdoc-web-*.wasm`). The compiled file contains code from [Leptos](https://github.com/leptos-rs/leptos), [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen) (also `js-sys` and `web-sys`), and the crates they use, such as `reactive_graph`, `tachys`, `hashbrown` and `futures`.
+- **License:** MIT or Apache-2.0 for these crates. Each crate's license text is in its source package on crates.io.
+
 ## rustdoc frontend
 
 - **What:** rustdoc's stylesheets and scripts (`rustdoc-*.css`, `main-*.js`, `settings-*.js`, `storage-*.js`, ...), copied from the installed Rust toolchain's `rust-docs` component at build time and published in the site's `static.files/`.

@@ -34,14 +34,28 @@ jobs:
         run: echo "UPSTREAM_SHA=$(git ls-remote https://github.com/dotnet/dotnet-api-docs HEAD | cut -f1)" >> "$GITHUB_ENV"
 
       # The rust-docs component provides rustdoc's front end (CSS, fonts, main.js), which
-      # the site reuses.
+      # the site reuses. The wasm32 target is for csdoc's own browser code (the `web` crate).
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rust-docs
+          targets: wasm32-unknown-unknown
 
       - name: Cache Rust build output
         uses: Swatinem/rust-cache@v2
+
+      # wasm-opt makes the WebAssembly smaller. If this step fails the build still works, with
+      # a larger file.
+      - name: Install binaryen (wasm-opt)
+        continue-on-error: true
+        run: |
+          curl -sSfL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz \
+            | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
+
+      # The site generator embeds this, so it has to be built before anything compiles it.
+      - name: Build the browser code
+        run: cargo xtask web
 
       # Record what the generated examples print (see "Example output comments" in
       # CONTRIBUTING.md). Results are cached by block hash, so after the first (slow) build

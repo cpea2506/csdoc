@@ -18,6 +18,7 @@ mod model;
 mod outputs;
 mod render;
 mod sig;
+mod web_assets;
 
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
@@ -103,6 +104,7 @@ fn build(repo: &Path, framework: &str, output_dir: &Path, ns: Option<&str>) -> R
         version,
         source_rev,
         assets,
+        web: web_assets::WebAssets::new(),
     };
     let stats = site.build()?;
 

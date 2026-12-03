@@ -4,7 +4,8 @@
 //! `#rustdoc-toc`, `.main-heading`, `details.toggle`, `.item-table`, …) so that
 //! rustdoc's real stylesheet and scripts, copied from the Rust toolchain by
 //! [`crate::assets`], provide the look, themes, settings, keyboard shortcuts and
-//! collapsing. csdoc only adds a small search script over its own index.
+//! collapsing. csdoc adds its own search, namespace sidebar and copy-path button as
+//! WebAssembly (the `web` crate, built by `cargo xtask web`).
 
 use crate::assets::Assets;
 use crate::docs::{self, DocContext, Docs};
@@ -14,6 +15,7 @@ use crate::highlight::escape;
 use crate::kind::{MemberKind, TypeKind};
 use crate::model::{self, Model, NamespaceEntry, TypeEntry};
 use crate::sig;
+use crate::web_assets::WebAssets;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::fmt::Write as _;
@@ -21,9 +23,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CSDOC_CSS: &str = include_str!("../static/csdoc.css");
-const CSDOC_JS: &str = include_str!("../static/csdoc.js");
-const SEARCH_JS: &str = include_str!("../static/csdoc-search.js");
-const LOADER_JS: &str = include_str!("../static/csdoc-loader.js");
+const PLACEHOLDER_JS: &str = include_str!("../static/csdoc-placeholder.js");
 const LOGO: &str = include_str!("../static/logo.svg");
 
 pub struct Site<'a> {
@@ -36,6 +36,8 @@ pub struct Site<'a> {
     /// The dotnet-api-docs commit and date, e.g. `1a2b3c4 2026-12-01`. Empty when unknown.
     pub source_rev: String,
     pub assets: Assets,
+    /// The search, sidebar and copy-path code that runs in the browser.
+    pub web: WebAssets,
 }
 
 #[derive(Default, Debug)]
@@ -168,7 +170,9 @@ impl Site<'_> {
         }
     }
 
-    fn write(&self, rel: &str, content: &str, counter: &Counter) -> Result<()> {
+    fn write(&self, rel: &str, content: impl AsRef<[u8]>, counter: &Counter) -> Result<()> {
+        let content = content.as_ref();
+
         let path = self.output_dir.join(rel);
 
         if let Some(parent) = path.parent() {
@@ -191,9 +195,16 @@ impl Site<'_> {
         std::fs::create_dir_all(&self.output_dir)?;
         let asset_count = self.assets.copy_to(&self.output_dir)?;
         self.write("static.files/csdoc.css", CSDOC_CSS, &counter)?;
-        self.write("static.files/csdoc.js", CSDOC_JS, &counter)?;
-        self.write("static.files/csdoc-search.js", SEARCH_JS, &counter)?;
-        self.write("static.files/csdoc-loader.js", LOADER_JS, &counter)?;
+        self.write(
+            "static.files/csdoc-placeholder.js",
+            PLACEHOLDER_JS,
+            &counter,
+        )?;
+
+        for (name, content) in self.web.files() {
+            self.write(&format!("static.files/{name}"), content, &counter)?;
+        }
+
         self.write("static.files/csdoc-logo.svg", LOGO, &counter)?;
         self.write(
             "index.html",
@@ -202,12 +213,12 @@ impl Site<'_> {
         )?;
         self.write(
             "help.html",
-            &self.sys_page("Help", "Rustdoc help", ""),
+            self.sys_page("Help", "Rustdoc help", ""),
             &counter,
         )?;
         self.write(
             "settings.html",
-            &self.sys_page(
+            self.sys_page(
                 "Settings",
                 "Rustdoc settings",
                 &format!(
@@ -218,8 +229,8 @@ impl Site<'_> {
             &counter,
         )?;
 
-        self.write("System/all.html", &self.all_items(), &counter)?;
-        self.write("search.index/root.js", &self.search_index(), &counter)?;
+        self.write("System/all.html", self.all_items(), &counter)?;
+        self.write("search.index/root.js", self.search_index(), &counter)?;
 
         self.model
             .namespaces
@@ -227,12 +238,12 @@ impl Site<'_> {
             .try_for_each(|(name, namespace_entry)| -> Result<()> {
                 self.write(
                     &namespace_entry.url,
-                    &self.namespace_page(namespace_entry),
+                    self.namespace_page(namespace_entry),
                     &counter,
                 )?;
                 self.write(
                     &format!("{}/csdoc-items.js", model::namespace_dir(name)),
-                    &self.namespace_items(namespace_entry),
+                    self.namespace_items(namespace_entry),
                     &counter,
                 )
             })?;
@@ -284,7 +295,7 @@ impl Site<'_> {
         let mut output = String::with_capacity(page.main.len() + page.sidebar.len() + 3000);
         let _ = write!(
             output,
-            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="csdoc (rustdoc {rv} frontend)"><meta name="description" content="{desc}"><title>{title}</title><link rel="stylesheet" href="{static_dir}{normalize}"><link rel="stylesheet" href="{static_dir}{css}"><link rel="stylesheet" href="{static_dir}csdoc.css"><meta name="rustdoc-vars" data-root-path="{root}" data-static-root-path="{static_dir}" data-current-crate="System" data-themes="" data-resource-suffix="" data-rustdoc-version="{rv}" data-channel="stable" data-search-js="csdoc-search.js" data-stringdex-js="csdoc-loader.js" data-settings-js="{settings}"><script src="{static_dir}{storage}"></script><script defer src="{static_dir}{main}"></script><script defer src="{static_dir}csdoc.js"></script><noscript><link rel="stylesheet" href="{static_dir}{noscript}"></noscript><link rel="icon" type="image/svg+xml" href="{static_dir}csdoc-logo.svg"></head><body class="rustdoc {body}"><a class="skip-main-content" href="#main-content">Skip to main content</a><rustdoc-topbar><h2><a href="#">{topbar}</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="{root}System/index.html"><img class="rust-logo" src="{static_dir}csdoc-logo.svg" alt="logo" width="128" height="128"></a><h2><a href="{root}System/index.html">System</a><span class="version">{version}</span></h2></div>{commit_line}<div class="sidebar-elems">{sidebar}</div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1">{{CSDOC_MAIN}}<p class="csdoc-footer">Generated by csdoc from <a href="https://github.com/dotnet/dotnet-api-docs">dotnet/dotnet-api-docs</a>{footer_rev}. Content © .NET Foundation and contributors (CC BY 4.0 / MIT).</p></section></div></main></body></html>"##,
+            r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="csdoc (rustdoc {rv} frontend)"><meta name="description" content="{desc}"><title>{title}</title><link rel="stylesheet" href="{static_dir}{normalize}"><link rel="stylesheet" href="{static_dir}{css}"><link rel="stylesheet" href="{static_dir}csdoc.css"><meta name="rustdoc-vars" data-root-path="{root}" data-static-root-path="{static_dir}" data-current-crate="System" data-themes="" data-resource-suffix="" data-rustdoc-version="{rv}" data-channel="stable" data-search-js="csdoc-placeholder.js" data-stringdex-js="csdoc-placeholder.js" data-settings-js="{settings}"><script src="{static_dir}{storage}"></script><script defer src="{static_dir}{main}"></script><script defer src="{static_dir}{web_script}"></script><noscript><link rel="stylesheet" href="{static_dir}{noscript}"></noscript><link rel="icon" type="image/svg+xml" href="{static_dir}csdoc-logo.svg"></head><body class="rustdoc {body}"><a class="skip-main-content" href="#main-content">Skip to main content</a><rustdoc-topbar><h2><a href="#">{topbar}</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><a class="logo-container" href="{root}System/index.html"><img class="rust-logo" src="{static_dir}csdoc-logo.svg" alt="logo" width="128" height="128"></a><h2><a href="{root}System/index.html">System</a><span class="version">{version}</span></h2></div>{commit_line}<div class="sidebar-elems">{sidebar}</div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1">{{CSDOC_MAIN}}<p class="csdoc-footer">Generated by csdoc from <a href="https://github.com/dotnet/dotnet-api-docs">dotnet/dotnet-api-docs</a>{footer_rev}. Content © .NET Foundation and contributors (CC BY 4.0 / MIT).</p></section></div></main></body></html>"##,
             rv = escape(&assets.rustdoc_version),
             desc = escape(&format!("API documentation for {}", page.title)),
             title = escape(&page.title),
@@ -300,6 +311,7 @@ impl Site<'_> {
             sidebar = page.sidebar,
             commit_line = commit_line,
             footer_rev = footer_rev,
+            web_script = self.web.script_name,
         );
         // The page body is spliced in afterwards so it is never parsed as a format string.
         output.replacen("{CSDOC_MAIN}", &page.main, 1)
@@ -634,7 +646,7 @@ impl Site<'_> {
         nav
     }
 
-    /// Per-namespace item list for the sidebar of type pages (rendered by csdoc.js).
+    /// Per-namespace item list for the sidebar of type pages (shown by web/src/page.rs).
     fn namespace_items(&self, namespace_entry: &NamespaceEntry) -> String {
         let mut map = serde_json::Map::new();
 
@@ -1204,7 +1216,7 @@ impl Site<'_> {
     /// `search.index/root.js`: main.js defines `window.rr_` and loads this file when search starts.
     /// Format: `{ns:[…], t:[[kind, nsIdx, name, url, desc]], m:[[kind, typeIdx, name, anchor]]}`.
     fn search_index(&self) -> String {
-        // Kind codes must match `KINDS` in csdoc-search.js.
+        // Kind codes must match `KINDS` in web/src/search.rs.
         fn type_code(type_kind: TypeKind) -> u8 {
             match type_kind {
                 TypeKind::Class => 1,
